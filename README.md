@@ -89,7 +89,7 @@ The workflow sets `BASE_PATH` to `/<repo>/` (or `/` for a `<name>.github.io` rep
 ## Layout
 
 ```
-src/audio/    engine (Tone.js), layers and grains, loops, synthesized textures, IndexedDB store
+src/audio/    engine (plain Web Audio), layers and grains, loops, synthesized textures, IndexedDB store
 src/chance/   seeded random generator and scene derivation (no Math.random)
 src/motion/   permissions, smoothing, mapping, gestures, controller
 src/ui/       canvas, controls, debug panel
@@ -100,4 +100,4 @@ public/       service worker, manifest, samples
 
 Code: MIT, see `LICENSE`. Audio clips, if any, keep their own licences, listed in `credits.json`.
 
-Tone.js is MIT licensed.
+The app has no runtime dependencies. It uses the browser's Web Audio API directly. (An earlier version used Tone.js, which threw "param must be audioParam" on iOS Safari. See https://github.com/Tonejs/Tone.js/issues/1299.)

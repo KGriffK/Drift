@@ -1,8 +1,13 @@
-import * as Tone from 'tone';
+import { createRng } from '../chance/rng';
 import type { Scene, LayerSpec } from '../chance/scene';
 import { hazeToFilterHz, hazeToWet } from './params';
 import { semitoneToHz, semitoneToRate } from './pitch';
 import { loadBuffer, type SampleInfo } from './samples';
+
+// Plain Web Audio, no wrapper library. Signal path:
+//   layer voices -> layer gain -> layer pan -> bus -> low-pass filter
+//     -> dry -----------------------\
+//     -> convolver (reverb) -> wet --+-> limiter -> master -> speakers
 
 interface LayerNode {
   spec: LayerSpec;
@@ -23,7 +28,9 @@ export interface Voice {
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const FALLBACK: SampleInfo = { id: 'synth-air', title: 'Air', kind: 'synth' };
+const REVERB_SECONDS = 6;
 
 /** [frequency ratio, level, decay as a fraction of the note length]. Each layer has its own colour. */
 const PARTIALS: Array<Array<[number, number, number]>> = [
@@ -32,13 +39,33 @@ const PARTIALS: Array<Array<[number, number, number]>> = [
   [[1, 1, 1], [1.5, 0.3, 0.7], [2, 0.25, 0.5]],
 ];
 
+/** A stereo noise burst that fades out: a simple room/hall impulse response. */
+function makeImpulse(ctx: AudioContext, seconds: number): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const n = Math.floor(sr * seconds);
+  const pre = Math.floor(sr * 0.02);
+  const buf = ctx.createBuffer(2, n, sr);
+  const rng = createRng('reverb-impulse');
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = pre; i < n; i++) {
+      const t = (i - pre) / (n - pre);
+      d[i] = (rng.next() * 2 - 1) * Math.exp(-6.9 * t);
+    }
+  }
+  return buf;
+}
+
 export class Engine {
   private ctx!: AudioContext;
-  private bus!: Tone.Gain;
-  private filter!: Tone.Filter;
-  private reverb!: Tone.Reverb;
-  private limiter!: Tone.Limiter;
-  private master!: Tone.Gain;
+  private bus!: GainNode;
+  private filter!: BiquadFilterNode;
+  private dry!: GainNode;
+  private wet!: GainNode;
+  private convolver!: ConvolverNode;
+  private irBuffer!: AudioBuffer;
+  private limiter!: DynamicsCompressorNode;
+  private master!: GainNode;
   private layers: LayerNode[] = [];
   private buffers = new Map<string, AudioBuffer>();
   /** Every sound source that is currently playing, so a reset can stop them all. */
@@ -60,18 +87,53 @@ export class Engine {
       /* not supported */
     }
 
-    await Tone.start();
+    if (!this.ctx) {
+      const Ctor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) throw new Error('Web Audio is not supported in this browser');
+      this.ctx = new Ctor({ latencyHint: 'interactive' });
+    }
+    const ctx = this.ctx;
+
+    // Playing a silent sound inside the tap is the classic iOS unlock.
+    const unlock = ctx.createBufferSource();
+    unlock.buffer = ctx.createBuffer(1, 1, 22050);
+    unlock.connect(ctx.destination);
+    unlock.start(0);
+    await ctx.resume();
+
     if (this.started) return;
 
-    this.ctx = Tone.getContext().rawContext as unknown as AudioContext;
-    this.bus = new Tone.Gain(1);
-    this.filter = new Tone.Filter({ type: 'lowpass', frequency: 8000, rolloff: -12, Q: 0.7 });
-    this.reverb = new Tone.Reverb({ decay: 6, preDelay: 0.02, wet: 0.3 });
-    this.limiter = new Tone.Limiter(-2);
-    this.master = new Tone.Gain(1);
-    await this.reverb.generate();
-    this.bus.chain(this.filter, this.reverb, this.limiter, this.master, Tone.getDestination());
+    this.bus = ctx.createGain();
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = 'lowpass';
+    this.filter.frequency.value = 8000;
+    this.filter.Q.value = 0.7;
+    this.dry = ctx.createGain();
+    this.wet = ctx.createGain();
+    this.irBuffer = makeImpulse(ctx, REVERB_SECONDS);
+    this.convolver = ctx.createConvolver();
+    this.convolver.buffer = this.irBuffer;
+    this.limiter = ctx.createDynamicsCompressor();
+    this.limiter.threshold.value = -6;
+    this.limiter.knee.value = 0;
+    this.limiter.ratio.value = 20;
+    this.limiter.attack.value = 0.003;
+    this.limiter.release.value = 0.12;
+    this.master = ctx.createGain();
+
+    this.bus.connect(this.filter);
+    this.filter.connect(this.dry);
+    this.dry.connect(this.limiter);
+    this.filter.connect(this.convolver);
+    this.convolver.connect(this.wet);
+    this.wet.connect(this.limiter);
+    this.limiter.connect(this.master);
+    this.master.connect(ctx.destination);
+
     this.started = true;
+    this.setHaze(0.4);
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') void this.resume();
@@ -80,15 +142,15 @@ export class Engine {
 
   /** iOS can leave the context "suspended" or "interrupted" after a call or lock. */
   async resume(): Promise<void> {
-    if (this.paused) return;
+    if (this.paused || !this.ctx) return;
     try {
-      await Tone.getContext().resume();
+      await this.ctx.resume();
     } catch {
       /* ignore */
     }
   }
 
-  /** Freezes all sound, including reverb tails and pending repeats' notes. */
+  /** Freezes all sound, including reverb tails. */
   async pause(): Promise<void> {
     if (!this.started) return;
     this.paused = true;
@@ -112,11 +174,19 @@ export class Engine {
     if (!this.started) return;
     this.clearing = true;
     try {
-      if (this.ctx.state === 'running') this.master.gain.rampTo(0, 0.04);
-      else this.master.gain.value = 0;
+      const g = this.master.gain;
+      let now = this.ctx.currentTime;
+      g.cancelScheduledValues(now);
+      if (this.ctx.state === 'running') {
+        g.setValueAtTime(g.value, now);
+        g.linearRampToValueAtTime(0, now + 0.04);
+      } else {
+        g.setValueAtTime(0, now);
+      }
       this.paused = false;
       await this.resume();
-      await new Promise((r) => setTimeout(r, 90));
+      await sleep(90);
+
       for (const s of this.active) {
         try {
           s.stop();
@@ -126,18 +196,20 @@ export class Engine {
       }
       this.active.clear();
 
-      // A fresh reverb drops whatever tail the old one was still holding.
-      const old = this.reverb;
-      const next = new Tone.Reverb({ decay: 6, preDelay: 0.02, wet: old.wet.value });
-      await next.generate();
+      // A fresh convolver drops whatever tail the old one was still holding.
+      const old = this.convolver;
+      const next = this.ctx.createConvolver();
+      next.buffer = this.irBuffer;
       this.filter.disconnect(old);
       old.disconnect();
       this.filter.connect(next);
-      next.connect(this.limiter);
-      this.reverb = next;
-      old.dispose();
+      next.connect(this.wet);
+      this.convolver = next;
 
-      this.master.gain.rampTo(1, 0.05);
+      now = this.ctx.currentTime;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(0, now);
+      g.linearRampToValueAtTime(1, now + 0.05);
     } finally {
       this.clearing = false;
     }
@@ -163,7 +235,7 @@ export class Engine {
       gain.gain.value = 0;
       const panner = this.ctx.createStereoPanner();
       gain.connect(panner);
-      Tone.connect(panner as unknown as AudioNode, this.bus);
+      panner.connect(this.bus);
       next.push({ spec, buffer, gain, panner });
     }
 
@@ -187,10 +259,14 @@ export class Engine {
     return buf;
   }
 
+  /** Haze: darker filter and more reverb. */
   setHaze(haze: number): void {
     if (!this.started) return;
-    this.filter.frequency.rampTo(hazeToFilterHz(haze), 0.2);
-    this.reverb.wet.rampTo(hazeToWet(haze), 0.3);
+    const now = this.ctx.currentTime;
+    const wet = hazeToWet(haze);
+    this.filter.frequency.setTargetAtTime(hazeToFilterHz(haze), now, 0.08);
+    this.wet.gain.setTargetAtTime(wet, now, 0.1);
+    this.dry.gain.setTargetAtTime(1 - wet, now, 0.1);
   }
 
   setLayerMix(index: number, mix: { gain: number; pan: number }): void {
@@ -295,7 +371,7 @@ export class Engine {
     return {
       state: this.state,
       sampleRate: this.started ? this.ctx.sampleRate : 0,
-      baseLatencyMs: this.started ? Math.round(((this.ctx as AudioContext).baseLatency ?? 0) * 1000) : 0,
+      baseLatencyMs: this.started ? Math.round((this.ctx.baseLatency ?? 0) * 1000) : 0,
       layers: this.layers.map((l) => ({
         sample: l.spec.sampleId,
         dir: Math.round(l.spec.direction),
