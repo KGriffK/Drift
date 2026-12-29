@@ -8,33 +8,39 @@ Status: v1 code is written but has not been run yet. See "First run" below.
 
 Press **Begin**. That unlocks audio and asks for motion access. Nothing plays until your first tap on the screen.
 
+The bottom bar has three dials and five buttons. Drag a dial up or down. The shape inside each one shows what it does. The in-app Help button explains everything.
+
 | Control | Effect |
 | --- | --- |
-| Tap | A clear pitched note with a bloom, plus a little of a layer's texture. It repeats, drifts in pitch and fades. x = pan, y = pitch (pentatonic, high at the top). Taps favour the layer you can hear most. |
-| Density | How often the background layers play, and how fast tapped loops repeat. Moving it plays a short flurry of notes: more density, more notes. |
-| Drift | How random things are: pitch scatter in the background and how often a repeating loop changes pitch. At 0 loops repeat unchanged. Moving it plays a scattered run. |
-| Haze | Filter and reverb, plus a warmer fog on screen. Moving it plays a held note so you hear the change. |
-| Get lost | New seed, new layers. Plays one soft note per new layer. |
-| Seed box | Shows the current seed. Type another and press Enter to return to it. |
+| Tap | A pitched note with a bloom, plus a little of a layer's texture, and a loop that repeats, drifts and fades. x = pan and brightness, y = pitch (pentatonic, high at the top) and length (high is short, low rings). A longer press gives a softer, longer note. Each tap also gets its own random chord, strum or vibrato. |
+| Dots dial: Density | How often the background layers play, and how fast tapped loops repeat. Moving it plays a flurry of notes. |
+| Wave dial: Drift | How random things are: pitch scatter in the background and how often a loop changes pitch. At 0 loops repeat unchanged. |
+| Rings dial: Haze | Filter and reverb, plus a warmer fog on screen. |
+| Phone button: Motion | Turns movement on or off. Off, sensors are ignored and only touch drives things. |
+| Bars button: Main sound | Five voices: Bell, Pad, Pluck, Wood, Breath. Remembered between visits. |
 | Pause / Play | Freezes sound and picture, and carries on exactly where you were. |
-| Reset | Stops every sound at once, clears all loops, recentres motion. Nothing plays until you tap again. Your seed and sliders stay. |
+| Compass button: Get lost | New seed, new layers. Plays one soft note per new layer. |
+| Three dots: More | The seed box (type another and press Enter to return to it), Reset, Add audio and Help. |
+| Reset | Stops every sound at once, clears all loops, recentres motion. Nothing plays until you tap again. Your seed and dials stay. |
 | Add audio | Add your own audio (also drag and drop). Stored in your browser only. |
-| Help | Explains each control and gesture in the app, and shows whether motion is on. |
 
-The background colours shift slowly over a few minutes, within warm tones.
+Each layer has its own colour family, taken from the seed, so you can see which layer made a bloom. The background sky shifts slowly over a few minutes, within warm tones.
 
-A seed recreates the three layers and the Density, Drift and Haze settings. It does not recreate loops you tapped in. A seed gives the same layers only while the sample pool is the same, so importing or shipping clips changes what old seeds pick.
+A seed recreates the three layers and the Density, Drift and Haze settings. It does not recreate loops you tapped in, and it does not include the Main sound choice. A seed gives the same layers only while the sample pool is the same, so importing or shipping clips changes what old seeds pick.
 
 ### Motion (all optional, all smoothed)
 
-| Motion | Touch alternative |
-| --- | --- |
-| Tilt left/right: crossfade and pan the layers | Drag one finger sideways |
-| Tilt forward/back: Haze | Drag two fingers up or down |
-| Turn around: each layer sits in its own direction | Drag two fingers sideways |
-| Shake: clear loops, new drift | Reset button (does this and silences everything) |
-| Still for 60 s: slowly thins out and plays itself | Same, with no touch for 60 s |
-| Press and hold: recentre on the current pose | Press and hold anywhere (also clears touch offsets) |
+Movement changes the notes themselves, not just the mix.
+
+| Motion | What it does | Touch alternative |
+| --- | --- | --- |
+| Turn around | Each layer sits in its own direction. Every 45 degrees also shifts all notes one step along the scale. | Two fingers sideways |
+| Tilt left/right | Crossfades and pans the layers strongly, and bends pitch up to two steps. | One finger dragged sideways |
+| Tilt forward/back | Haze, by up to 0.6 either way. | Two fingers up or down |
+| Move quickly | Density rises, up to +0.6. | none |
+| Shake | Clears loops, new drift | Reset button (does this and silences everything) |
+| Still for 60 s | Slowly thins out and plays itself | Same, with no touch for 60 s |
+| Press and hold | Recentre on the current pose | Press and hold anywhere (also clears touch offsets) |
 
 Rotation is relative to the pose you started in (or last recentred), because compass headings drift. If motion is denied or the device has no sensors, the app works the same through touch.
 

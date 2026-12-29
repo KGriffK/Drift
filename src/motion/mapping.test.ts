@@ -17,8 +17,8 @@ describe('betaToHazeOffset', () => {
     expect(betaToHazeOffset(0)).toBe(0);
     expect(betaToHazeOffset(30)).toBeGreaterThan(0);
     expect(betaToHazeOffset(-30)).toBeLessThan(0);
-    expect(betaToHazeOffset(500)).toBeCloseTo(0.45);
-    expect(betaToHazeOffset(-500)).toBeCloseTo(-0.45);
+    expect(betaToHazeOffset(500)).toBeCloseTo(0.6);
+    expect(betaToHazeOffset(-500)).toBeCloseTo(-0.6);
   });
 });
 

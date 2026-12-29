@@ -7,10 +7,12 @@ export interface MotionFrame {
   heading: number;
   /** -1..1, left/right tilt. */
   tilt: number;
-  /** Added to the Haze slider, -0.5..0.5. */
+  /** Added to the Haze slider, -0.6..0.6. */
   hazeOffset: number;
   /** 0..1, how much motion (sensor or touch) is driving things. */
   amount: number;
+  /** 0..1, how fast the phone is being moved right now. */
+  energy: number;
 }
 
 interface Pose {
@@ -21,23 +23,28 @@ interface Pose {
 
 /** Degrees of change before the phone counts as "being moved" for stillness. */
 const ACTIVITY_DEG = 4;
+/** Turning speed that counts as full energy, in degrees per second. */
+const FULL_ENERGY_DEG_PER_S = 90;
 
 /**
  * Turns raw sensor readings and touch gestures into smoothed control values.
  * Every control can be driven by touch, so the app is fully usable when
- * motion is denied or unavailable.
+ * motion is denied, unavailable or switched off.
  *
  * Rotation is always relative to a resting pose (the first reading, or the
  * last recentre), because the compass heading wanders.
  */
 export class MotionController {
-  readonly alpha = new AngleSmoother(250);
-  readonly beta = new Smoother(250);
-  readonly gamma = new Smoother(250);
+  alpha = new AngleSmoother(250);
+  beta = new Smoother(250);
+  gamma = new Smoother(250);
+  private energySmoother = new Smoother(400);
   readonly shake = new ShakeDetector();
   readonly still: StillnessTracker;
 
   onShake: (() => void) | null = null;
+  /** When false, sensor readings are ignored. Touch still works. */
+  enabled = true;
   sensorSeen = false;
   touchUsed = false;
   touchHeading = 0;
@@ -46,19 +53,46 @@ export class MotionController {
 
   private base: Pose | null = null;
   private ref: Pose | null = null;
+  private last: { a: number; b: number; g: number; t: number } | null = null;
   private amount = 0;
 
   constructor(startMs = 0) {
     this.still = new StillnessTracker(startMs);
   }
 
+  /** Switch sensor input on or off. Turning it on starts from a fresh resting pose. */
+  setEnabled(on: boolean): void {
+    this.enabled = on;
+    if (!on) {
+      this.base = null;
+      this.ref = null;
+      this.last = null;
+      this.sensorSeen = false;
+      this.alpha = new AngleSmoother(250);
+      this.beta = new Smoother(250);
+      this.gamma = new Smoother(250);
+      this.energySmoother = new Smoother(400);
+    }
+  }
+
   feedOrientation(a: number, b: number, g: number, tMs: number): void {
+    if (!this.enabled) return;
     if (![a, b, g].every(Number.isFinite)) return;
     this.sensorSeen = true;
     this.alpha.update(a, tMs);
     this.beta.update(b, tMs);
     this.gamma.update(g, tMs);
     if (!this.base) this.base = { a, b, g };
+
+    if (this.last && tMs > this.last.t) {
+      const dt = Math.max(0.005, (tMs - this.last.t) / 1000);
+      const speed =
+        (Math.abs(wrapDeg(a - this.last.a)) + Math.abs(b - this.last.b) + Math.abs(g - this.last.g)) / dt;
+      this.energySmoother.update(Math.min(speed, 600), tMs);
+    } else {
+      this.energySmoother.update(0, tMs);
+    }
+    this.last = { a, b, g, t: tMs };
 
     const pose = { a, b, g };
     if (!this.ref) {
@@ -76,6 +110,7 @@ export class MotionController {
   }
 
   feedMotion(accMagnitude: number, tMs: number): void {
+    if (!this.enabled) return;
     if (!Number.isFinite(accMagnitude)) return;
     if (this.shake.feed(accMagnitude, tMs)) {
       this.still.activity(tMs);
@@ -125,8 +160,9 @@ export class MotionController {
     return {
       heading: wrapDeg(sensorHeading + this.touchHeading),
       tilt: clamp(sensorTilt + this.touchTilt, -1, 1),
-      hazeOffset: clamp(sensorHaze + this.touchHaze, -0.5, 0.5),
+      hazeOffset: clamp(sensorHaze + this.touchHaze, -0.6, 0.6),
       amount: this.amount,
+      energy: this.sensorSeen ? clamp(this.energySmoother.value / FULL_ENERGY_DEG_PER_S, 0, 1) : 0,
     };
   }
 }

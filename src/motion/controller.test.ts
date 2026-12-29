@@ -75,13 +75,59 @@ describe('MotionController with sensors', () => {
     m.feedMotion(NaN, 0);
     expect(m.sensorSeen).toBe(false);
   });
+
+  it('reports energy when moved fast and none when held still', () => {
+    const m = new MotionController(0);
+    let t = 0;
+    for (; t < 1000; t += 20) m.feedOrientation(0, 70, 0, t);
+    expect(m.frame().energy).toBeLessThan(0.05);
+    for (let i = 0; i < 100; i++) {
+      t += 20;
+      m.feedOrientation(i * 4, 70, 0, t); // 200 degrees per second
+    }
+    expect(m.frame().energy).toBeGreaterThan(0.8);
+    for (let i = 0; i < 200; i++) {
+      t += 20;
+      m.feedOrientation(400 % 360, 70, 0, t);
+    }
+    expect(m.frame().energy).toBeLessThan(0.1);
+  });
+});
+
+describe('MotionController switched off', () => {
+  it('ignores sensors and shakes while disabled, but touch still works', () => {
+    const m = new MotionController(0);
+    m.setEnabled(false);
+    let shakes = 0;
+    m.onShake = () => shakes++;
+    for (let t = 0; t < 1000; t += 20) m.feedOrientation(90, 80, 20, t);
+    [100, 250, 400, 550].forEach((t) => m.feedMotion(35, t));
+    expect(m.sensorSeen).toBe(false);
+    expect(shakes).toBe(0);
+    expect(m.frame()).toMatchObject({ heading: 0, tilt: 0, hazeOffset: 0, energy: 0 });
+    m.touchTurn(30);
+    expect(m.frame().heading).toBe(30);
+  });
+
+  it('starts from a fresh resting pose when switched back on', () => {
+    const m = new MotionController(0);
+    let t = 0;
+    for (; t < 500; t += 20) m.feedOrientation(10, 70, 0, t);
+    m.setEnabled(false);
+    m.setEnabled(true);
+    for (let i = 0; i < 100; i++, t += 20) m.feedOrientation(200, 50, 20, t);
+    const f = m.frame();
+    expect(f.heading).toBeCloseTo(0, 1);
+    expect(f.tilt).toBe(0);
+    expect(f.hazeOffset).toBe(0);
+  });
 });
 
 describe('MotionController without sensors (denied or unavailable)', () => {
   it('stays neutral and does not throw', () => {
     const m = new MotionController(0);
     const f = m.frame();
-    expect(f).toEqual({ heading: 0, tilt: 0, hazeOffset: 0, amount: 0 });
+    expect(f).toEqual({ heading: 0, tilt: 0, hazeOffset: 0, amount: 0, energy: 0 });
     m.recenter();
     expect(m.frame().heading).toBe(0);
   });

@@ -5,9 +5,9 @@ export function tiltToUnit(deg: number, range = 35): number {
   return clamp(deadzone(deg, 3) / (range - 3), -1, 1);
 }
 
-/** Forward/back tilt in degrees to a haze offset in -0.45..0.45. */
+/** Forward/back tilt in degrees to a haze offset in -0.6..0.6. */
 export function betaToHazeOffset(deg: number): number {
-  return clamp((deadzone(deg, 4) / 60) * 0.45, -0.45, 0.45);
+  return clamp((deadzone(deg, 4) / 45) * 0.6, -0.6, 0.6);
 }
 
 /** Spread layers across -1..1 so a tilt can crossfade between them. */
@@ -40,9 +40,9 @@ export function layerMix(
 ): LayerMix {
   const off = (wrapDeg(direction - heading) * Math.PI) / 180;
   const facing = (1 + Math.cos(off)) / 2;
-  let gain = 0.2 + 0.8 * Math.pow(facing, 1.5);
-  gain *= 1 - 0.45 * Math.min(1, Math.abs(tilt - position) / 2);
-  const pan = -Math.sin(off) * 0.9 + tilt * 0.4;
+  let gain = 0.05 + 0.95 * Math.pow(facing, 2);
+  gain *= 1 - 0.7 * Math.min(1, Math.abs(tilt - position) / 2);
+  const pan = -Math.sin(off) * 0.9 + tilt * 0.5;
 
   return {
     gain: lerp(0.8, gain, amount),

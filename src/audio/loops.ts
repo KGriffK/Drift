@@ -1,5 +1,6 @@
 import type { Rng } from '../chance/rng';
 import { stepPentatonic, yToSemitone } from './pitch';
+import type { TapShape } from './taps';
 
 export interface NoteEvent {
   layer: number;
@@ -9,6 +10,8 @@ export interface NoteEvent {
   gain: number;
   durSec: number;
   offsetFrac: number;
+  /** What makes this tap sound different from others. Repeats keep it. */
+  shape?: TapShape;
 }
 
 interface Loop {
@@ -21,6 +24,7 @@ interface Loop {
   intervalMs: number;
   nextAt: number;
   repeats: number;
+  shape?: TapShape;
 }
 
 export const MAX_LOOPS = 24;
@@ -60,6 +64,7 @@ export class LoopEngine {
     nowMs: number,
     rng: Rng,
     density = 0.5,
+    shape?: TapShape,
   ): NoteEvent {
     const loop: Loop = {
       layer,
@@ -71,6 +76,7 @@ export class LoopEngine {
       intervalMs: 900 + rng.next() * 1800,
       nextAt: 0,
       repeats: 0,
+      shape,
     };
     loop.nextAt = nowMs + loop.intervalMs * tempoScale(density);
     this.loops.push(loop);
@@ -107,6 +113,7 @@ export class LoopEngine {
       gain: loop.gain,
       durSec: loop.durSec,
       offsetFrac: rng.next(),
+      shape: loop.shape,
     };
   }
 }

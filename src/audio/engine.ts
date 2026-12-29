@@ -1,11 +1,13 @@
 import { createRng } from '../chance/rng';
 import type { Scene, LayerSpec } from '../chance/scene';
 import { hazeToFilterHz, hazeToWet } from './params';
-import { semitoneToHz, semitoneToRate } from './pitch';
+import { semitoneToHz, semitoneToRate, stepPentatonic } from './pitch';
 import { loadBuffer, type SampleInfo } from './samples';
+import type { TapShape } from './taps';
+import { DEFAULT_VOICE, type VoiceId } from './voices';
 
 // Plain Web Audio, no wrapper library. Signal path:
-//   layer voices -> layer gain -> layer pan -> bus -> low-pass filter
+//   voices -> layer gain -> layer pan -> bus -> low-pass filter
 //     -> dry -----------------------\
 //     -> convolver (reverb) -> wet --+-> limiter -> master -> speakers
 
@@ -25,6 +27,8 @@ export interface Voice {
   tone?: number;
   durSec: number;
   offsetFrac: number;
+  /** Per-tap character: chord, strum, brightness, length. Missing means plain. */
+  shape?: TapShape;
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -32,12 +36,34 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const FALLBACK: SampleInfo = { id: 'synth-air', title: 'Air', kind: 'synth' };
 const REVERB_SECONDS = 6;
 
-/** [frequency ratio, level, decay as a fraction of the note length]. Each layer has its own colour. */
-const PARTIALS: Array<Array<[number, number, number]>> = [
+/** [frequency ratio, level, decay as a fraction of the note length] for the bell, one set per layer. */
+const BELL_PARTIALS: Array<Array<[number, number, number]>> = [
   [[1, 1, 1], [2, 0.35, 0.6], [3, 0.12, 0.35]],
   [[1, 1, 1], [2.01, 0.5, 0.5], [4, 0.18, 0.3]],
   [[1, 1, 1], [1.5, 0.3, 0.7], [2, 0.25, 0.5]],
 ];
+
+/** Each layer is a little brighter or darker, so layers sound like different instruments. */
+const LAYER_BRIGHT = [1, 0.7, 1.35];
+const VOICE_GAIN: Record<VoiceId, number> = { bell: 1, pad: 0.5, pluck: 0.9, wood: 1.1, breath: 0.9 };
+/** Filter cutoff scale per voice. */
+const VOICE_CUTOFF: Record<VoiceId, number> = { bell: 1, pad: 0.3, pluck: 1, wood: 0.8, breath: 0.6 };
+
+/** How long a note lasts, in seconds, for each voice. `len` is the tap's length factor. */
+function noteSeconds(voice: VoiceId, durSec: number, len: number): number {
+  switch (voice) {
+    case 'bell':
+      return clamp((0.9 + durSec * 0.6) * len, 0.5, 4.5);
+    case 'pad':
+      return clamp((2.2 + durSec) * len, 1.5, 6);
+    case 'pluck':
+      return clamp((0.5 + durSec * 0.3) * len, 0.4, 2.5);
+    case 'wood':
+      return clamp(0.15 + 0.25 * len, 0.2, 0.9);
+    case 'breath':
+      return clamp((1.6 + durSec * 0.5) * len, 1, 5);
+  }
+}
 
 /** A stereo noise burst that fades out: a simple room/hall impulse response. */
 function makeImpulse(ctx: AudioContext, seconds: number): AudioBuffer {
@@ -56,6 +82,15 @@ function makeImpulse(ctx: AudioContext, seconds: number): AudioBuffer {
   return buf;
 }
 
+function makeNoise(ctx: AudioContext, seconds: number): AudioBuffer {
+  const n = Math.floor(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  const rng = createRng('breath-noise');
+  for (let i = 0; i < n; i++) d[i] = rng.next() * 2 - 1;
+  return buf;
+}
+
 export class Engine {
   private ctx!: AudioContext;
   private bus!: GainNode;
@@ -64,18 +99,24 @@ export class Engine {
   private wet!: GainNode;
   private convolver!: ConvolverNode;
   private irBuffer!: AudioBuffer;
+  private noise!: AudioBuffer;
   private limiter!: DynamicsCompressorNode;
   private master!: GainNode;
   private layers: LayerNode[] = [];
   private buffers = new Map<string, AudioBuffer>();
   /** Every sound source that is currently playing, so a reset can stop them all. */
   private active = new Set<AudioScheduledSourceNode>();
+  voice: VoiceId = DEFAULT_VOICE;
   paused = false;
   private clearing = false;
   started = false;
   lastError = '';
   fired = 0;
   skipped = 0;
+
+  setVoice(id: VoiceId): void {
+    this.voice = id;
+  }
 
   /** Call from a tap handler: this is what unlocks audio on iOS. */
   async start(): Promise<void> {
@@ -91,7 +132,14 @@ export class Engine {
       const Ctor =
         window.AudioContext ??
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctor) throw new Error('Web Audio is not supported in this browser');
+      if (!Ctor) {
+        const w = window as unknown as Record<string, unknown>;
+        throw new Error(
+          `Web Audio is not available here (AudioContext: ${typeof w.AudioContext}, ` +
+            `webkitAudioContext: ${typeof w.webkitAudioContext}, secure page: ${window.isSecureContext}). ` +
+            'Try Safari itself, and check Lockdown Mode.',
+        );
+      }
       this.ctx = new Ctor({ latencyHint: 'interactive' });
     }
     const ctx = this.ctx;
@@ -113,6 +161,7 @@ export class Engine {
     this.dry = ctx.createGain();
     this.wet = ctx.createGain();
     this.irBuffer = makeImpulse(ctx, REVERB_SECONDS);
+    this.noise = makeNoise(ctx, 2);
     this.convolver = ctx.createConvolver();
     this.convolver.buffer = this.irBuffer;
     this.limiter = ctx.createDynamicsCompressor();
@@ -277,7 +326,7 @@ export class Engine {
     l.panner.pan.setTargetAtTime(clamp(mix.pan, -1, 1), now, 0.15);
   }
 
-  /** Plays a sample grain and/or a soft pitched note on one layer. */
+  /** Plays a sample grain and/or a pitched note on one layer. */
   fire(layerIndex: number, v: Voice): void {
     const l = this.layers[layerIndex];
     if (!this.started || !l || this.paused || this.clearing) return;
@@ -288,51 +337,192 @@ export class Engine {
     }
     this.fired++;
     if (v.gain > 0.001) this.grain(l, v);
-    if ((v.tone ?? 0) > 0.001) this.pluck(l, layerIndex, v);
+    if ((v.tone ?? 0) > 0.001) this.playTone(l, layerIndex, v);
   }
 
-  /** A clear, pitched note: the thing you hear when you tap. */
-  private pluck(l: LayerNode, index: number, v: Voice): void {
+  private track(src: AudioScheduledSourceNode, cleanup: () => void): void {
+    this.active.add(src);
+    src.onended = () => {
+      this.active.delete(src);
+      cleanup();
+    };
+  }
+
+  private osc(
+    type: OscillatorType,
+    freq: number,
+    start: number,
+    stop: number,
+    dest: AudioNode,
+    level: number,
+    vibrato?: GainNode,
+  ): { o: OscillatorNode; g: GainNode } {
+    const o = this.ctx.createOscillator();
+    o.type = type;
+    o.frequency.value = freq;
+    const g = this.ctx.createGain();
+    g.gain.value = level;
+    o.connect(g);
+    g.connect(dest);
+    if (vibrato) vibrato.connect(o.detune);
+    o.start(start);
+    o.stop(stop);
+    this.track(o, () => {
+      o.disconnect();
+      g.disconnect();
+    });
+    return { o, g };
+  }
+
+  /** The main note, plus any chord or strum notes this tap asked for. */
+  private playTone(l: LayerNode, index: number, v: Voice): void {
+    const shape = v.shape;
+    this.voiceNote(l, index, v, v.semitone, 1, 0);
+    shape?.extra.forEach((steps, i) =>
+      this.voiceNote(l, index, v, stepPentatonic(v.semitone, steps), 0.6, shape.arpSec * (i + 1)),
+    );
+  }
+
+  private voiceNote(
+    l: LayerNode,
+    index: number,
+    v: Voice,
+    semitone: number,
+    level: number,
+    delay: number,
+  ): void {
     const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const freq = semitoneToHz(v.semitone);
-    const dur = clamp(0.9 + v.durSec * 0.6, 0.8, 3.5);
-    const peak = clamp(v.tone ?? 0, 0, 1) * 0.5;
+    const voice = this.voice;
+    const shape = v.shape;
+    const t0 = ctx.currentTime + delay + 0.002;
+    const freq = semitoneToHz(semitone);
+    const len = shape?.length ?? 1;
+    const bright = shape?.bright ?? 0.55;
+    const vib = shape?.vib ?? 0;
+    const dur = noteSeconds(voice, v.durSec, len);
+    const end = t0 + dur + 0.05;
+    const peak = Math.max(0.0002, clamp(v.tone ?? 0, 0, 1) * 0.5 * level * VOICE_GAIN[voice]);
+    const cutoff = clamp(
+      (400 + (bright + 0.1) * 9000) * VOICE_CUTOFF[voice] * LAYER_BRIGHT[index % LAYER_BRIGHT.length],
+      250,
+      16000,
+    );
 
     const pan = ctx.createStereoPanner();
     pan.pan.value = clamp(v.pan, -1, 1);
     pan.connect(l.gain);
-    const out = ctx.createGain();
-    out.connect(pan);
-    out.gain.setValueAtTime(0.0001, now);
-    out.gain.linearRampToValueAtTime(peak, now + 0.008);
-    out.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    for (const [ratio, amp, decay] of PARTIALS[index % PARTIALS.length]) {
-      const f = freq * ratio;
-      if (f > 12000) continue;
-      const o = ctx.createOscillator();
-      o.type = 'sine';
-      o.frequency.value = f;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(amp, now);
-      g.gain.exponentialRampToValueAtTime(Math.max(0.0001, amp * 0.02), now + dur * decay);
-      o.connect(g);
-      g.connect(out);
-      o.start(now);
-      o.stop(now + dur + 0.05);
-      this.active.add(o);
-      o.onended = () => {
-        this.active.delete(o);
-        o.disconnect();
-        g.disconnect();
-      };
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 0.7;
+    lp.connect(pan);
+    lp.frequency.setValueAtTime(cutoff, t0);
+    if (voice === 'pluck') {
+      // The string starts bright and darkens as it dies.
+      lp.frequency.exponentialRampToValueAtTime(Math.max(200, cutoff * 0.15), t0 + Math.min(0.5, dur));
     }
+
+    const attack = Math.min(
+      dur * 0.6,
+      voice === 'pad'
+        ? Math.max(shape?.attack ?? 0, 0.5)
+        : voice === 'breath'
+          ? Math.max(shape?.attack ?? 0, 0.25)
+          : voice === 'wood'
+            ? 0.003
+            : voice === 'pluck'
+              ? 0.004
+              : Math.max(shape?.attack ?? 0.008, 0.004),
+    );
+    const out = ctx.createGain();
+    out.connect(lp);
+    out.gain.setValueAtTime(0.0001, t0);
+    out.gain.linearRampToValueAtTime(peak, t0 + attack);
+    out.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+    let vibrato: GainNode | undefined;
+    if (vib > 0 && voice !== 'wood') {
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 5.2;
+      const lg = ctx.createGain();
+      lg.gain.value = vib * 1731; // cents: 1% of frequency is about 17 cents
+      lfo.connect(lg);
+      lfo.start(t0);
+      lfo.stop(end);
+      this.track(lfo, () => {
+        lfo.disconnect();
+        lg.disconnect();
+      });
+      vibrato = lg;
+    }
+
+    switch (voice) {
+      case 'bell': {
+        for (const [ratio, amp, decay] of BELL_PARTIALS[index % BELL_PARTIALS.length]) {
+          const f = freq * ratio;
+          if (f > 12000) continue;
+          const { g } = this.osc('sine', f, t0, end, out, amp, vibrato);
+          g.gain.setValueAtTime(amp, t0);
+          g.gain.exponentialRampToValueAtTime(Math.max(0.0001, amp * 0.02), t0 + dur * decay);
+        }
+        break;
+      }
+      case 'pad': {
+        for (const cents of [-9, 0, 9]) {
+          const { o } = this.osc('sawtooth', freq, t0, end, out, 0.33, vibrato);
+          o.detune.value = cents;
+        }
+        this.osc('sine', freq / 2, t0, end, out, 0.4, vibrato);
+        break;
+      }
+      case 'pluck': {
+        this.osc('triangle', freq, t0, end, out, 0.8, vibrato);
+        this.osc('sawtooth', freq, t0, end, out, 0.25, vibrato);
+        break;
+      }
+      case 'wood': {
+        const a = this.osc('sine', freq, t0, end, out, 1);
+        a.o.frequency.setValueAtTime(freq * 1.02, t0);
+        a.o.frequency.exponentialRampToValueAtTime(freq, t0 + 0.04);
+        const b = this.osc('sine', freq * 3.9, t0, end, out, 0.4);
+        b.g.gain.setValueAtTime(0.4, t0);
+        b.g.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.min(dur, 0.12));
+        const c = this.osc('sine', freq * 9.2, t0, end, out, 0.15);
+        c.g.gain.setValueAtTime(0.15, t0);
+        c.g.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.min(dur, 0.05));
+        break;
+      }
+      case 'breath': {
+        const n = ctx.createBufferSource();
+        n.buffer = this.noise;
+        n.loop = true;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = freq;
+        bp.Q.value = 12;
+        const ng = ctx.createGain();
+        ng.gain.value = 5;
+        n.connect(bp);
+        bp.connect(ng);
+        ng.connect(out);
+        n.start(t0, (v.offsetFrac * 1.5) % 1.5);
+        n.stop(end);
+        this.track(n, () => {
+          n.disconnect();
+          bp.disconnect();
+          ng.disconnect();
+        });
+        this.osc('sine', freq, t0, end, out, 0.35, vibrato);
+        this.osc('sine', freq * 2, t0, end, out, 0.1, vibrato);
+        break;
+      }
+    }
+
     // Everything has ended by now. Disconnect the shared nodes.
     setTimeout(() => {
       out.disconnect();
+      lp.disconnect();
       pan.disconnect();
-    }, (dur + 0.3) * 1000);
+    }, (delay + dur + 0.4) * 1000);
   }
 
   private grain(l: LayerNode, v: Voice): void {
@@ -358,18 +548,17 @@ export class Engine {
     pan.connect(l.gain);
     src.start(now, clamp(v.offsetFrac, 0, 1) * Math.max(0, l.buffer.duration - 0.05));
     src.stop(now + dur + 0.05);
-    this.active.add(src);
-    src.onended = () => {
-      this.active.delete(src);
+    this.track(src, () => {
       src.disconnect();
       env.disconnect();
       pan.disconnect();
-    };
+    });
   }
 
   debugInfo() {
     return {
       state: this.state,
+      voice: this.voice,
       sampleRate: this.started ? this.ctx.sampleRate : 0,
       baseLatencyMs: this.started ? Math.round((this.ctx.baseLatency ?? 0) * 1000) : 0,
       layers: this.layers.map((l) => ({

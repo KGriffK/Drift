@@ -63,17 +63,17 @@ export class Bloomfield {
   }
 
   /**
-   * x, y in 0..1. Colour follows pitch: low notes are rose, middle notes
-   * amber, high notes gold.
+   * x, y in 0..1. Pass `hue` (0..360) to colour a bloom by what made it, for
+   * example its layer. Without it, colour follows pitch from rose to gold.
    */
-  add(x: number, y: number, strength = 1): void {
+  add(x: number, y: number, strength = 1, hue?: number): void {
     this.blooms.push({
       x,
       y,
       born: this.time,
       life: 2400 + 1800 * Math.min(1, strength),
       size: strength,
-      hue: (350 + (1 - y) * 70) % 360,
+      hue: hue ?? (350 + (1 - y) * 70) % 360,
     });
     if (this.blooms.length > 60) this.blooms.shift();
   }
@@ -118,16 +118,17 @@ export class Bloomfield {
       const inner = 0.15 + 0.4 * (1 - hz);
 
       const g = ctx.createRadialGradient(cx, cy, r * inner, cx, cy, r);
-      g.addColorStop(0, `hsla(${b.hue}, 95%, 62%, ${alpha * 0.25})`);
-      g.addColorStop(0.7, `hsla(${b.hue}, 95%, 62%, ${alpha * 0.55})`);
-      g.addColorStop(0.9, `hsla(${b.hue}, 95%, 70%, ${alpha})`);
-      g.addColorStop(1, `hsla(${b.hue}, 95%, 70%, 0)`);
+      const h2 = (b.hue + 40) % 360;
+      g.addColorStop(0, `hsla(${b.hue}, 85%, 70%, ${alpha * 0.3})`);
+      g.addColorStop(0.7, `hsla(${b.hue}, 85%, 70%, ${alpha * 0.6})`);
+      g.addColorStop(0.9, `hsla(${h2}, 90%, 74%, ${alpha})`);
+      g.addColorStop(1, `hsla(${h2}, 90%, 74%, 0)`);
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = `hsla(${b.hue}, 100%, 78%, ${alpha * 0.7})`;
+      ctx.strokeStyle = `hsla(${h2}, 100%, 82%, ${alpha * 0.75})`;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(cx, cy, r * 0.88, 0, Math.PI * 2);
