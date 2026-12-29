@@ -1,0 +1,180 @@
+import * as Tone from 'tone';
+import type { Scene, LayerSpec } from '../chance/scene';
+import { hazeToFilterHz, hazeToWet } from './params';
+import { semitoneToRate } from './pitch';
+import { loadBuffer, type SampleInfo } from './samples';
+
+interface LayerNode {
+  spec: LayerSpec;
+  buffer: AudioBuffer;
+  gain: GainNode;
+  panner: StereoPannerNode;
+}
+
+export interface Voice {
+  pan: number;
+  semitone: number;
+  gain: number;
+  durSec: number;
+  offsetFrac: number;
+}
+
+const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+const FALLBACK: SampleInfo = { id: 'synth-air', title: 'Air', kind: 'synth' };
+
+export class Engine {
+  private ctx!: AudioContext;
+  private bus!: Tone.Gain;
+  private filter!: Tone.Filter;
+  private reverb!: Tone.Reverb;
+  private limiter!: Tone.Limiter;
+  private layers: LayerNode[] = [];
+  private buffers = new Map<string, AudioBuffer>();
+  started = false;
+  lastError = '';
+
+  /** Call from a tap handler: this is what unlocks audio on iOS. */
+  async start(): Promise<void> {
+    // Keep playing with the silent switch on, where the browser supports it.
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession) nav.audioSession.type = 'playback';
+    } catch {
+      /* not supported */
+    }
+
+    await Tone.start();
+    if (this.started) return;
+
+    this.ctx = Tone.getContext().rawContext as unknown as AudioContext;
+    this.bus = new Tone.Gain(1);
+    this.filter = new Tone.Filter({ type: 'lowpass', frequency: 8000, rolloff: -12, Q: 0.7 });
+    this.reverb = new Tone.Reverb({ decay: 6, preDelay: 0.02, wet: 0.3 });
+    this.limiter = new Tone.Limiter(-2);
+    await this.reverb.generate();
+    this.bus.chain(this.filter, this.reverb, this.limiter, Tone.getDestination());
+    this.started = true;
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void this.resume();
+    });
+  }
+
+  /** iOS can leave the context "suspended" or "interrupted" after a call or lock. */
+  async resume(): Promise<void> {
+    try {
+      await Tone.getContext().resume();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  get state(): string {
+    return this.started ? String(this.ctx.state) : 'not started';
+  }
+
+  async setScene(scene: Scene, pool: readonly SampleInfo[]): Promise<void> {
+    const infos = new Map(pool.map((p) => [p.id, p]));
+    const next: LayerNode[] = [];
+    for (const spec of scene.layers) {
+      const info = infos.get(spec.sampleId) ?? FALLBACK;
+      let buffer: AudioBuffer;
+      try {
+        buffer = await this.bufferFor(info);
+      } catch (e) {
+        this.lastError = `${info.id}: ${(e as Error).message}`;
+        buffer = await this.bufferFor(FALLBACK);
+      }
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      const panner = this.ctx.createStereoPanner();
+      gain.connect(panner);
+      Tone.connect(panner as unknown as AudioNode, this.bus);
+      next.push({ spec, buffer, gain, panner });
+    }
+
+    const old = this.layers;
+    this.layers = next;
+    const now = this.ctx.currentTime;
+    for (const l of old) l.gain.gain.setTargetAtTime(0, now, 0.4);
+    setTimeout(() => {
+      for (const l of old) {
+        l.gain.disconnect();
+        l.panner.disconnect();
+      }
+    }, 3000);
+  }
+
+  private async bufferFor(info: SampleInfo): Promise<AudioBuffer> {
+    const hit = this.buffers.get(info.id);
+    if (hit) return hit;
+    const buf = await loadBuffer(this.ctx, info);
+    this.buffers.set(info.id, buf);
+    return buf;
+  }
+
+  setHaze(haze: number): void {
+    if (!this.started) return;
+    this.filter.frequency.rampTo(hazeToFilterHz(haze), 0.2);
+    this.reverb.wet.rampTo(hazeToWet(haze), 0.3);
+  }
+
+  setLayerMix(index: number, mix: { gain: number; pan: number }): void {
+    const l = this.layers[index];
+    if (!l) return;
+    const now = this.ctx.currentTime;
+    l.gain.gain.setTargetAtTime(clamp(mix.gain, 0, 1.5), now, 0.15);
+    l.panner.pan.setTargetAtTime(clamp(mix.pan, -1, 1), now, 0.15);
+  }
+
+  /** Plays one short grain/note from a layer's sample. */
+  fire(layerIndex: number, v: Voice): void {
+    const l = this.layers[layerIndex];
+    if (!this.started || !l || this.ctx.state !== 'running') return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const dur = clamp(v.durSec, 0.15, 6);
+
+    const src = ctx.createBufferSource();
+    src.buffer = l.buffer;
+    src.loop = true;
+    src.playbackRate.value = clamp(semitoneToRate(v.semitone + l.spec.baseSemitone), 0.25, 4);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(clamp(v.gain, 0, 1), now + Math.min(0.06, dur * 0.3));
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = clamp(v.pan, -1, 1);
+
+    src.connect(env);
+    env.connect(pan);
+    pan.connect(l.gain);
+    src.start(now, clamp(v.offsetFrac, 0, 1) * Math.max(0, l.buffer.duration - 0.05));
+    src.stop(now + dur + 0.05);
+    src.onended = () => {
+      src.disconnect();
+      env.disconnect();
+      pan.disconnect();
+    };
+  }
+
+  debugInfo() {
+    return {
+      state: this.state,
+      sampleRate: this.started ? this.ctx.sampleRate : 0,
+      baseLatencyMs: this.started ? Math.round(((this.ctx as AudioContext).baseLatency ?? 0) * 1000) : 0,
+      layers: this.layers.map((l) => ({
+        sample: l.spec.sampleId,
+        dir: Math.round(l.spec.direction),
+        level: l.spec.level,
+        seconds: Math.round(l.buffer.duration * 10) / 10,
+        gain: Math.round(l.gain.gain.value * 100) / 100,
+        pan: Math.round(l.panner.pan.value * 100) / 100,
+      })),
+      lastError: this.lastError,
+    };
+  }
+}

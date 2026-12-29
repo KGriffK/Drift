@@ -1,0 +1,70 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+      - name: Test
+        run: npm test
+
+      # Project sites live at /<repo>/. A user site (<name>.github.io) lives at /.
+      # BASE_PATH feeds Vite's `base`, which sets import.meta.env.BASE_URL.
+      # The app builds the sample URLs and the service worker URL/scope from
+      # that, and the service worker builds its own URLs from its scope.
+      - name: Work out base path
+        run: |
+          REPO="${GITHUB_REPOSITORY#*/}"
+          case "$REPO" in
+            *.github.io) echo "BASE_PATH=/" >> "$GITHUB_ENV" ;;
+            *)           echo "BASE_PATH=/${REPO}/" >> "$GITHUB_ENV" ;;
+          esac
+
+      - name: Build
+        run: npm run build
+
+      - name: Check the build used the right base path
+        run: |
+          grep -q "src=\"${BASE_PATH}assets/" dist/index.html
+          grep -q "href=\"${BASE_PATH}manifest.webmanifest\"" dist/index.html
+          test -f dist/sw.js
+          test -f dist/samples/manifest.json
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
