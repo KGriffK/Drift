@@ -46,6 +46,11 @@ export class LoopEngine {
     this.loops = [];
   }
 
+  /** Push every repeat later by `ms`. Used after a pause so loops do not all fire at once. */
+  shift(ms: number): void {
+    for (const loop of this.loops) loop.nextAt += ms;
+  }
+
   /** Starts a loop and returns the first note, to play right away. */
   add(
     x: number,

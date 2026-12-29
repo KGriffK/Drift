@@ -52,6 +52,25 @@ let awake = false;
 let lastGains: number[] = [];
 const lastPreview: Record<string, number> = {};
 const hintEl = document.getElementById('hint') as HTMLElement;
+const pausedEl = document.getElementById('paused') as HTMLElement;
+const pauseBtn = document.getElementById('pause') as HTMLButtonElement;
+let paused = false;
+let pausedAt = 0;
+let resetting = false;
+
+/** Delayed notes (previews, the Get lost chime). Tracked so Reset can cancel them. */
+const timers = new Set<number>();
+function later(fn: () => void, ms: number): void {
+  const id = window.setTimeout(() => {
+    timers.delete(id);
+    fn();
+  }, ms);
+  timers.add(id);
+}
+function cancelLater(): void {
+  timers.forEach((id) => window.clearTimeout(id));
+  timers.clear();
+}
 
 const controls = new Controls({
   onSettings: (s, changed) => {
@@ -62,8 +81,74 @@ const controls = new Controls({
   onGetLost: () => void loadScene(freshSeed(), true),
   onSeed: (s) => void loadScene(s, true),
   onFiles: (files) => void addFiles(files),
-  onClear: () => shakeAway(),
+  onClear: () => void resetAll(),
   onActivity: () => motion.poke(performance.now()),
+});
+
+// ---------------------------------------------------------------- pause and reset
+
+async function setPaused(p: boolean): Promise<void> {
+  if (!begun || resetting || p === paused) return;
+  paused = p;
+  pauseBtn.textContent = p ? 'Play' : 'Pause';
+  pausedEl.hidden = !p;
+  if (p) {
+    pausedAt = performance.now();
+    pointers.clear();
+    hold.cancel();
+    await engine.pause();
+  } else {
+    await engine.unpause();
+    // Time stood still, so push repeats back by as long as we were paused.
+    loops.shift(performance.now() - pausedAt);
+    motion.poke(performance.now());
+  }
+}
+
+/**
+ * Full reset: every sound stops, loops and pending notes are dropped, motion is
+ * recentred, and nothing plays again until the next tap.
+ */
+async function resetAll(): Promise<void> {
+  if (!begun || resetting) return;
+  resetting = true;
+  try {
+    cancelLater();
+    awake = false;
+    epoch++;
+    resetPlay();
+    motion.recenter();
+    field.clear();
+    paused = false;
+    pauseBtn.textContent = 'Pause';
+    pausedEl.hidden = true;
+    pointers.clear();
+    hold.cancel();
+    await engine.silenceAll();
+    hintEl.hidden = false;
+    motion.poke(performance.now());
+    controls.toast('Reset. Tap to start again.', 2500);
+  } finally {
+    resetting = false;
+  }
+}
+
+pauseBtn.addEventListener('click', () => void setPaused(!paused));
+
+const helpEl = document.getElementById('help') as HTMLElement;
+document.getElementById('help-btn')!.addEventListener('click', () => {
+  document.getElementById('help-motion')!.textContent = `Motion: ${describePermissions(permission)}.`;
+  helpEl.hidden = false;
+});
+const closeHelp = () => {
+  helpEl.hidden = true;
+};
+document.getElementById('help-close')!.addEventListener('click', closeHelp);
+helpEl.addEventListener('click', (e) => {
+  if (e.target === helpEl) closeHelp();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeHelp();
 });
 
 // ---------------------------------------------------------------- scenes
@@ -152,13 +237,13 @@ function addTap(x: number, y: number): void {
 
 /** A short audible answer when a slider moves, so you can hear what it does. */
 function previewSetting(which: keyof SoundSettings): void {
-  if (!begun || !scene) return;
+  if (!begun || !scene || paused || resetting) return;
   const now = performance.now();
   if (now - (lastPreview[which] ?? 0) < 220) return;
   lastPreview[which] = now;
   const layer = pickLayer();
   const note = (semitone: number, delay: number) =>
-    window.setTimeout(() => {
+    later(() => {
       engine.fire(layer, { pan: 0, semitone, gain: 0.12, tone: 0.5, durSec: 1.1, offsetFrac: playRng.next() });
       field.add(0.5, semitoneToY(semitone), 0.5);
     }, delay);
@@ -184,7 +269,7 @@ function announceScene(): void {
   if (!scene) return;
   field.add(0.5, 0.5, 1.6);
   scene.layers.forEach((_, i) => {
-    window.setTimeout(() => {
+    later(() => {
       engine.fire(i, {
         pan: (i - 1) * 0.6,
         semitone: stepPentatonic(0, i * 2),
@@ -200,7 +285,7 @@ function announceScene(): void {
 
 /** Shake or the clear button: loops go, the random stream changes. */
 function shakeAway(): void {
-  if (!scene) return;
+  if (!scene || paused || resetting) return;
   epoch++;
   resetPlay();
   field.add(0.5, 0.5, 2);
@@ -210,7 +295,7 @@ function shakeAway(): void {
 motion.onShake = shakeAway;
 
 function tick(): void {
-  if (!begun || !scene || !scheduler) return;
+  if (!begun || !scene || !scheduler || paused || resetting) return;
   const now = performance.now();
   const thin = motion.still.thin(now);
   const f = motion.frame();
@@ -263,7 +348,7 @@ let holdFired = false;
 const holdPos = { x: 0.5, y: 0.5 };
 
 canvasEl.addEventListener('pointerdown', (e) => {
-  if (!begun) return;
+  if (!begun || paused || resetting) return;
   canvasEl.setPointerCapture(e.pointerId);
   const now = performance.now();
   motion.poke(now);
@@ -405,10 +490,13 @@ beginBtn.addEventListener('click', async () => {
 window.setInterval(tick, 50);
 
 function frame(now: number): void {
-  field.draw(now);
+  field.advance(paused ? 0 : Math.min(100, now - lastFrameT));
+  lastFrameT = now;
+  field.draw();
   frames++;
   requestAnimationFrame(frame);
 }
+let lastFrameT = performance.now();
 requestAnimationFrame(frame);
 window.setInterval(() => {
   fps = frames;
@@ -440,6 +528,9 @@ if (isDebug()) {
     return {
       seed: scene?.seed ?? '-',
       awake,
+      paused,
+      resetting,
+      pendingTimers: timers.size,
       base: BASE,
       serviceWorker: swState,
       fps,

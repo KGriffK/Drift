@@ -7,11 +7,15 @@ interface Bloom {
   hue: number;
 }
 
-/** Warm dusk colours: plum at the top, wine in the middle, ember at the bottom. */
-const SKY: Array<[number, string]> = [
-  [0, '#4a2545'],
-  [0.55, '#7d3340'],
-  [1, '#b5523f'],
+/**
+ * Warm dusk colours: plum at the top, wine in the middle, ember at the bottom.
+ * Each stop drifts around its base hue on its own slow cycle (a few minutes),
+ * so the sky changes gently without ever leaving the warm range.
+ */
+const SKY: Array<{ at: number; hue: number; sat: number; light: number; swing: number; period: number; phase: number }> = [
+  { at: 0, hue: 305, sat: 34, light: 21, swing: 20, period: 22, phase: 0 },
+  { at: 0.55, hue: 350, sat: 42, light: 33, swing: 22, period: 31, phase: 1.3 },
+  { at: 1, hue: 9, sat: 48, light: 48, swing: 24, period: 41, phase: 2.6 },
 ];
 
 /** Soft expanding circles over a warm gradient. */
@@ -22,6 +26,8 @@ export class Bloomfield {
   private h = 0;
   private dpr = 1;
   private hazeShown = 0;
+  /** Visual clock in ms. It only moves when advance() is called, so pausing freezes everything. */
+  private time = 0;
 
   /** 0..1. More haze means a warmer fog and softer, wider circles. */
   haze = 0.4;
@@ -36,6 +42,14 @@ export class Bloomfield {
 
   get count(): number {
     return this.blooms.length;
+  }
+
+  advance(dtMs: number): void {
+    this.time += dtMs;
+  }
+
+  clear(): void {
+    this.blooms = [];
   }
 
   resize(): void {
@@ -56,7 +70,7 @@ export class Bloomfield {
     this.blooms.push({
       x,
       y,
-      born: performance.now(),
+      born: this.time,
       life: 2400 + 1800 * Math.min(1, strength),
       size: strength,
       hue: (350 + (1 - y) * 70) % 360,
@@ -64,13 +78,20 @@ export class Bloomfield {
     if (this.blooms.length > 60) this.blooms.shift();
   }
 
-  draw(now: number): void {
+  draw(): void {
     const { ctx, w, h, dpr } = this;
+    const now = this.time;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
 
+    const secs = now / 1000;
     const sky = ctx.createLinearGradient(0, 0, 0, h);
-    for (const [at, colour] of SKY) sky.addColorStop(at, colour);
+    for (const s of SKY) {
+      const a = (secs / s.period) * Math.PI * 2 + s.phase;
+      const hue = (s.hue + s.swing * Math.sin(a) + 360) % 360;
+      const light = s.light + 2 * Math.sin(a * 0.7 + 1);
+      sky.addColorStop(s.at, `hsl(${hue.toFixed(1)}, ${s.sat}%, ${light.toFixed(1)}%)`);
+    }
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 

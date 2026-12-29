@@ -38,8 +38,13 @@ export class Engine {
   private filter!: Tone.Filter;
   private reverb!: Tone.Reverb;
   private limiter!: Tone.Limiter;
+  private master!: Tone.Gain;
   private layers: LayerNode[] = [];
   private buffers = new Map<string, AudioBuffer>();
+  /** Every sound source that is currently playing, so a reset can stop them all. */
+  private active = new Set<AudioScheduledSourceNode>();
+  paused = false;
+  private clearing = false;
   started = false;
   lastError = '';
   fired = 0;
@@ -63,8 +68,9 @@ export class Engine {
     this.filter = new Tone.Filter({ type: 'lowpass', frequency: 8000, rolloff: -12, Q: 0.7 });
     this.reverb = new Tone.Reverb({ decay: 6, preDelay: 0.02, wet: 0.3 });
     this.limiter = new Tone.Limiter(-2);
+    this.master = new Tone.Gain(1);
     await this.reverb.generate();
-    this.bus.chain(this.filter, this.reverb, this.limiter, Tone.getDestination());
+    this.bus.chain(this.filter, this.reverb, this.limiter, this.master, Tone.getDestination());
     this.started = true;
 
     document.addEventListener('visibilitychange', () => {
@@ -74,10 +80,66 @@ export class Engine {
 
   /** iOS can leave the context "suspended" or "interrupted" after a call or lock. */
   async resume(): Promise<void> {
+    if (this.paused) return;
     try {
       await Tone.getContext().resume();
     } catch {
       /* ignore */
+    }
+  }
+
+  /** Freezes all sound, including reverb tails and pending repeats' notes. */
+  async pause(): Promise<void> {
+    if (!this.started) return;
+    this.paused = true;
+    try {
+      await this.ctx.suspend();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async unpause(): Promise<void> {
+    this.paused = false;
+    await this.resume();
+  }
+
+  /**
+   * Stops everything that is sounding right now, including the reverb tail.
+   * Nothing plays again until new notes are fired.
+   */
+  async silenceAll(): Promise<void> {
+    if (!this.started) return;
+    this.clearing = true;
+    try {
+      if (this.ctx.state === 'running') this.master.gain.rampTo(0, 0.04);
+      else this.master.gain.value = 0;
+      this.paused = false;
+      await this.resume();
+      await new Promise((r) => setTimeout(r, 90));
+      for (const s of this.active) {
+        try {
+          s.stop();
+        } catch {
+          /* already stopped */
+        }
+      }
+      this.active.clear();
+
+      // A fresh reverb drops whatever tail the old one was still holding.
+      const old = this.reverb;
+      const next = new Tone.Reverb({ decay: 6, preDelay: 0.02, wet: old.wet.value });
+      await next.generate();
+      this.filter.disconnect(old);
+      old.disconnect();
+      this.filter.connect(next);
+      next.connect(this.limiter);
+      this.reverb = next;
+      old.dispose();
+
+      this.master.gain.rampTo(1, 0.05);
+    } finally {
+      this.clearing = false;
     }
   }
 
@@ -142,7 +204,7 @@ export class Engine {
   /** Plays a sample grain and/or a soft pitched note on one layer. */
   fire(layerIndex: number, v: Voice): void {
     const l = this.layers[layerIndex];
-    if (!this.started || !l) return;
+    if (!this.started || !l || this.paused || this.clearing) return;
     if (this.ctx.state !== 'running') {
       this.skipped++;
       void this.resume();
@@ -183,7 +245,9 @@ export class Engine {
       g.connect(out);
       o.start(now);
       o.stop(now + dur + 0.05);
+      this.active.add(o);
       o.onended = () => {
+        this.active.delete(o);
         o.disconnect();
         g.disconnect();
       };
@@ -218,7 +282,9 @@ export class Engine {
     pan.connect(l.gain);
     src.start(now, clamp(v.offsetFrac, 0, 1) * Math.max(0, l.buffer.duration - 0.05));
     src.stop(now + dur + 0.05);
+    this.active.add(src);
     src.onended = () => {
+      this.active.delete(src);
       src.disconnect();
       env.disconnect();
       pan.disconnect();
@@ -239,6 +305,8 @@ export class Engine {
         pan: Math.round(l.panner.pan.value * 100) / 100,
       })),
       lastError: this.lastError,
+      paused: this.paused,
+      playingSources: this.active.size,
       fired: this.fired,
       skippedNotRunning: this.skipped,
     };

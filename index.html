@@ -28,9 +28,9 @@
 
     <div id="ui" hidden>
       <div class="sliders">
-        <label><span class="name">Density <b id="density-val"></b></span><input id="density" type="range" min="0" max="1" step="0.01" value="0.5" /></label>
-        <label><span class="name">Drift <b id="drift-val"></b></span><input id="drift" type="range" min="0" max="1" step="0.01" value="0.4" /></label>
-        <label><span class="name">Haze <b id="haze-val"></b></span><input id="haze" type="range" min="0" max="1" step="0.01" value="0.4" /></label>
+        <label><span class="name"><span>Density</span><b id="density-val"></b></span><input id="density" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Density" /></label>
+        <label><span class="name"><span>Drift</span><b id="drift-val"></b></span><input id="drift" type="range" min="0" max="1" step="0.01" value="0.4" aria-label="Drift" /></label>
+        <label><span class="name"><span>Haze</span><b id="haze-val"></b></span><input id="haze" type="range" min="0" max="1" step="0.01" value="0.4" aria-label="Haze" /></label>
       </div>
       <div class="row">
         <input
@@ -43,16 +43,65 @@
           spellcheck="false"
           maxlength="24"
           aria-label="Seed"
+          title="The seed. Type another and press Enter to return to it."
         />
-        <button id="lost" type="button">Get lost</button>
-        <button id="add" type="button" title="Add your own audio" aria-label="Add audio">+</button>
-        <button id="clear" type="button" title="Clear loops and drift anew" aria-label="Clear loops">&#8635;</button>
+        <button id="lost" type="button" title="New seed, new layers">Get lost</button>
+      </div>
+      <div class="row tools">
+        <button id="pause" type="button" title="Freeze or resume everything">Pause</button>
+        <button id="clear" type="button" title="Silence everything and start over">Reset</button>
+        <button id="add" type="button" title="Add your own audio">Add audio</button>
+        <button id="help-btn" type="button" title="What each control does">Help</button>
       </div>
     </div>
 
     <input id="file" type="file" accept="audio/*" multiple hidden />
     <div id="toast" role="status" aria-live="polite"></div>
     <div id="hint" hidden>Tap anywhere</div>
+    <div id="paused" hidden>Paused</div>
+
+    <section id="help" hidden role="dialog" aria-label="What each control does">
+      <div class="card">
+        <h2>What does what</h2>
+        <dl>
+          <dt>Tap</dt>
+          <dd>Plays a note and starts a loop that repeats, shifts and fades. Left to right is stereo position. Top to bottom is pitch, high at the top, always on a pentatonic scale.</dd>
+          <dt>Density</dt>
+          <dd>How busy it is. More density means the background layers play more often and your loops repeat faster. Moving it plays a quick flurry so you can hear it.</dd>
+          <dt>Drift</dt>
+          <dd>How random it is. At zero, loops repeat the same note. Higher, repeats wander up and down the scale, and the background scatters in pitch and position.</dd>
+          <dt>Haze</dt>
+          <dd>Muffles the sound and adds reverb, and warms the fog on screen. Moving it plays a held note.</dd>
+          <dt>Get lost</dt>
+          <dd>New seed, new layers and new settings. It plays one soft note per layer.</dd>
+          <dt>Seed</dt>
+          <dd>The code for the current layers and settings. Type one in and press Enter to come back to it. Your tapped loops are not part of a seed.</dd>
+          <dt>Pause</dt>
+          <dd>Freezes the sound and the picture. Press Play to carry on exactly where you were.</dd>
+          <dt>Reset</dt>
+          <dd>Stops every sound at once, clears all loops, and centres the motion. Nothing plays again until you tap.</dd>
+          <dt>Add audio</dt>
+          <dd>Pick or drop your own sound files. They stay on this device. Press Get lost to hear them in the mix.</dd>
+          <dt>Press and hold</dt>
+          <dd>Sets your current position as straight ahead for tilt and turn. Hold still for about a second.</dd>
+        </dl>
+        <h3>With motion</h3>
+        <dl>
+          <dt>Tilt left or right</dt>
+          <dd>Crossfades and pans the layers. Without motion: drag one finger sideways.</dd>
+          <dt>Tilt forward or back</dt>
+          <dd>Changes Haze. Without motion: drag two fingers up or down.</dd>
+          <dt>Turn around</dt>
+          <dd>Each layer sits in its own direction, so turning brings different layers forward. Without motion: drag two fingers sideways.</dd>
+          <dt>Shake</dt>
+          <dd>Clears loops and starts a new drift. The background keeps going. Without motion: Reset does this and more.</dd>
+          <dt>Stay still for a minute</dt>
+          <dd>It slowly thins out and plays by itself. Any touch or movement brings it back.</dd>
+        </dl>
+        <p id="help-motion" class="status"></p>
+        <button id="help-close" type="button">Close</button>
+      </div>
+    </section>
     <pre id="debug" hidden></pre>
 
     <script type="module" src="/src/main.ts"></script>

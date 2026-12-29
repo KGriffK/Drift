@@ -16,8 +16,12 @@ Press **Begin**. That unlocks audio and asks for motion access. Nothing plays un
 | Haze | Filter and reverb, plus a warmer fog on screen. Moving it plays a held note so you hear the change. |
 | Get lost | New seed, new layers. Plays one soft note per new layer. |
 | Seed box | Shows the current seed. Type another and press Enter to return to it. |
-| + | Add your own audio (also drag and drop). Stored in your browser only. |
-| Circle arrow | Clear loops and start a new drift (same as a shake). |
+| Pause / Play | Freezes sound and picture, and carries on exactly where you were. |
+| Reset | Stops every sound at once, clears all loops, recentres motion. Nothing plays until you tap again. Your seed and sliders stay. |
+| Add audio | Add your own audio (also drag and drop). Stored in your browser only. |
+| Help | Explains each control and gesture in the app, and shows whether motion is on. |
+
+The background colours shift slowly over a few minutes, within warm tones.
 
 A seed recreates the three layers and the Density, Drift and Haze settings. It does not recreate loops you tapped in. A seed gives the same layers only while the sample pool is the same, so importing or shipping clips changes what old seeds pick.
 
@@ -28,7 +32,7 @@ A seed recreates the three layers and the Density, Drift and Haze settings. It d
 | Tilt left/right: crossfade and pan the layers | Drag one finger sideways |
 | Tilt forward/back: Haze | Drag two fingers up or down |
 | Turn around: each layer sits in its own direction | Drag two fingers sideways |
-| Shake: clear loops, new drift | Circle arrow button |
+| Shake: clear loops, new drift | Reset button (does this and silences everything) |
 | Still for 60 s: slowly thins out and plays itself | Same, with no touch for 60 s |
 | Press and hold: recentre on the current pose | Press and hold anywhere (also clears touch offsets) |
 

@@ -70,6 +70,7 @@ export class Controls {
       }
     });
     this.seedInput.addEventListener('focus', () => this.seedInput.select());
+    this.showValues();
   }
 
   settings(): SoundSettings {
@@ -91,6 +92,7 @@ export class Controls {
     for (const [name, s] of Object.entries(this.sliders)) {
       const el = document.getElementById(`${name}-val`);
       if (el) el.textContent = String(Math.round(Number(s.value) * 100));
+      s.style.setProperty('--v', `${Number(s.value) * 100}%`);
     }
   }
 

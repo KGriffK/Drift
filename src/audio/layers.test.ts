@@ -100,6 +100,15 @@ describe('LoopEngine', () => {
     expect(count(1)).toBeGreaterThan(count(0));
   });
 
+  it('shifts pending repeats later, for use after a pause', () => {
+    const rng = createRng('shift');
+    const loops = new LoopEngine();
+    loops.add(0.5, 0.5, 0, 1, 0, rng);
+    loops.shift(60000);
+    expect(loops.update(30000, rng, 0.5)).toHaveLength(0);
+    expect(loops.update(80000, rng, 0.5).length).toBeGreaterThan(0);
+  });
+
   it('caps the number of loops and clears', () => {
     const rng = createRng('cap');
     const loops = new LoopEngine();
