@@ -6,13 +6,15 @@ Status: v1 code is written but has not been run yet. See "First run" below.
 
 ## Using it
 
-Press **Begin**. That unlocks audio and asks for motion access.
+Press **Begin**. That unlocks audio and asks for motion access. Nothing plays until your first tap on the screen.
 
 | Control | Effect |
 | --- | --- |
-| Tap | A note with a bloom. It loops, mutates and fades. x = pan, y = pitch (pentatonic, high at the top). |
-| Density, Drift, Haze | How often layers play, how random they are, how dark and reverberant it is. |
-| Get lost | New seed, new layers. |
+| Tap | A clear pitched note with a bloom, plus a little of a layer's texture. It repeats, drifts in pitch and fades. x = pan, y = pitch (pentatonic, high at the top). Taps favour the layer you can hear most. |
+| Density | How often the background layers play, and how fast tapped loops repeat. Moving it plays a short flurry of notes: more density, more notes. |
+| Drift | How random things are: pitch scatter in the background and how often a repeating loop changes pitch. At 0 loops repeat unchanged. Moving it plays a scattered run. |
+| Haze | Filter and reverb, plus a warmer fog on screen. Moving it plays a held note so you hear the change. |
+| Get lost | New seed, new layers. Plays one soft note per new layer. |
 | Seed box | Shows the current seed. Type another and press Enter to return to it. |
 | + | Add your own audio (also drag and drop). Stored in your browser only. |
 | Circle arrow | Clear loops and start a new drift (same as a shake). |

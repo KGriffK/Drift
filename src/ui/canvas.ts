@@ -7,13 +7,24 @@ interface Bloom {
   hue: number;
 }
 
-/** Soft expanding circles on a dark screen. */
+/** Warm dusk colours: plum at the top, wine in the middle, ember at the bottom. */
+const SKY: Array<[number, string]> = [
+  [0, '#4a2545'],
+  [0.55, '#7d3340'],
+  [1, '#b5523f'],
+];
+
+/** Soft expanding circles over a warm gradient. */
 export class Bloomfield {
   private ctx: CanvasRenderingContext2D;
   private blooms: Bloom[] = [];
   private w = 0;
   private h = 0;
   private dpr = 1;
+  private hazeShown = 0;
+
+  /** 0..1. More haze means a warmer fog and softer, wider circles. */
+  haze = 0.4;
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -37,15 +48,18 @@ export class Bloomfield {
     this.canvas.style.height = `${this.h}px`;
   }
 
-  /** x, y in 0..1. y also picks the colour: high notes lean violet, low notes blue. */
+  /**
+   * x, y in 0..1. Colour follows pitch: low notes are rose, middle notes
+   * amber, high notes gold.
+   */
   add(x: number, y: number, strength = 1): void {
     this.blooms.push({
       x,
       y,
       born: performance.now(),
-      life: 2600 + 1800 * Math.min(1, strength),
+      life: 2400 + 1800 * Math.min(1, strength),
       size: strength,
-      hue: 200 + (1 - y) * 80,
+      hue: (350 + (1 - y) * 70) % 360,
     });
     if (this.blooms.length > 60) this.blooms.shift();
   }
@@ -53,26 +67,51 @@ export class Bloomfield {
   draw(now: number): void {
     const { ctx, w, h, dpr } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#05060a';
+    ctx.globalCompositeOperation = 'source-over';
+
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    for (const [at, colour] of SKY) sky.addColorStop(at, colour);
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
     const reach = Math.min(w, h);
+    this.hazeShown += (this.haze - this.hazeShown) * 0.08;
+    const hz = this.hazeShown;
+
+    // Haze fog: a warm glow that grows with the Haze slider.
+    const fog = ctx.createRadialGradient(w / 2, h * 0.45, 0, w / 2, h * 0.45, Math.max(w, h) * 0.8);
+    fog.addColorStop(0, `rgba(255, 190, 130, ${0.05 + hz * 0.3})`);
+    fog.addColorStop(1, 'rgba(255, 190, 130, 0)');
+    ctx.fillStyle = fog;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.globalCompositeOperation = 'screen';
     this.blooms = this.blooms.filter((b) => now - b.born < b.life);
     for (const b of this.blooms) {
       const p = (now - b.born) / b.life;
       const ease = 1 - Math.pow(1 - p, 3);
-      const r = reach * (0.06 + 0.3 * Math.min(1.3, 0.5 + b.size * 0.5) * ease);
-      const alpha = Math.pow(1 - p, 2) * 0.55;
+      const r = reach * (0.05 + 0.3 * Math.min(1.3, 0.5 + b.size * 0.5) * ease) * (1 + hz * 0.35);
+      const alpha = Math.pow(1 - p, 1.6) * 0.6;
       const cx = b.x * w;
       const cy = b.y * h;
-      const g = ctx.createRadialGradient(cx, cy, r * 0.55, cx, cy, r);
-      g.addColorStop(0, `hsla(${b.hue}, 80%, 70%, 0)`);
-      g.addColorStop(0.75, `hsla(${b.hue}, 80%, 70%, ${alpha})`);
-      g.addColorStop(1, `hsla(${b.hue}, 80%, 70%, 0)`);
+      const inner = 0.15 + 0.4 * (1 - hz);
+
+      const g = ctx.createRadialGradient(cx, cy, r * inner, cx, cy, r);
+      g.addColorStop(0, `hsla(${b.hue}, 95%, 62%, ${alpha * 0.25})`);
+      g.addColorStop(0.7, `hsla(${b.hue}, 95%, 62%, ${alpha * 0.55})`);
+      g.addColorStop(0.9, `hsla(${b.hue}, 95%, 70%, ${alpha})`);
+      g.addColorStop(1, `hsla(${b.hue}, 95%, 70%, 0)`);
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
+
+      ctx.strokeStyle = `hsla(${b.hue}, 100%, 78%, ${alpha * 0.7})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.88, 0, Math.PI * 2);
+      ctx.stroke();
     }
+    ctx.globalCompositeOperation = 'source-over';
   }
 }

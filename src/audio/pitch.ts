@@ -21,6 +21,18 @@ export function semitoneToRate(semitones: number): number {
   return Math.pow(2, semitones / 12);
 }
 
+/** The root note for tapped voices (C4). */
+export const ROOT_HZ = 261.63;
+
+export function semitoneToHz(semitones: number): number {
+  return ROOT_HZ * semitoneToRate(semitones);
+}
+
+/** Inverse of the tap mapping, roughly: where on screen a pitch lives (0 = top). */
+export function semitoneToY(semitones: number): number {
+  return clamp(1 - (semitones - PITCH_OFFSET) / 33, 0, 1);
+}
+
 /** Screen x (0..1) to stereo pan (-1..1). */
 export function xToPan(x: number): number {
   return clamp(x, 0, 1) * 2 - 1;

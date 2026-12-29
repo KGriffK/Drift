@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { PENTATONIC, semitoneToRate, stepPentatonic, xToPan, yToSemitone } from './pitch';
+import {
+  PENTATONIC,
+  semitoneToHz,
+  semitoneToRate,
+  semitoneToY,
+  stepPentatonic,
+  xToPan,
+  yToSemitone,
+} from './pitch';
 
 const inScale = (s: number) => PENTATONIC.includes((((s + 12) % 12) + 12) % 12 as 0 | 2 | 4 | 7 | 9);
 
@@ -39,6 +47,20 @@ describe('semitoneToRate', () => {
     expect(semitoneToRate(12)).toBeCloseTo(2, 10);
     expect(semitoneToRate(-12)).toBeCloseTo(0.5, 10);
     expect(semitoneToRate(7)).toBeCloseTo(1.4983, 3);
+  });
+});
+
+describe('semitoneToHz and semitoneToY', () => {
+  it('puts the root at C4 and doubles per octave', () => {
+    expect(semitoneToHz(0)).toBeCloseTo(261.63, 2);
+    expect(semitoneToHz(12)).toBeCloseTo(523.26, 2);
+  });
+
+  it('maps pitch back to screen height, high notes at the top', () => {
+    expect(semitoneToY(-12)).toBe(1);
+    expect(semitoneToY(21)).toBe(0);
+    expect(semitoneToY(0)).toBeGreaterThan(semitoneToY(7));
+    expect(semitoneToY(99)).toBe(0);
   });
 });
 

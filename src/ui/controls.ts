@@ -8,7 +8,7 @@ const $ = <T extends HTMLElement>(id: string): T => {
 };
 
 export interface ControlHandlers {
-  onSettings(s: SoundSettings): void;
+  onSettings(s: SoundSettings, changed: keyof SoundSettings): void;
   onGetLost(): void;
   onSeed(seed: string): void;
   onFiles(files: File[]): void;
@@ -27,10 +27,11 @@ export class Controls {
   private toastTimer = 0;
 
   constructor(private h: ControlHandlers) {
-    for (const s of Object.values(this.sliders)) {
+    for (const [name, s] of Object.entries(this.sliders) as Array<[keyof SoundSettings, HTMLInputElement]>) {
       s.addEventListener('input', () => {
+        this.showValues();
         h.onActivity();
-        h.onSettings(this.settings());
+        h.onSettings(this.settings(), name);
       });
     }
 
@@ -83,6 +84,14 @@ export class Controls {
     this.sliders.density.value = String(s.density);
     this.sliders.drift.value = String(s.drift);
     this.sliders.haze.value = String(s.haze);
+    this.showValues();
+  }
+
+  private showValues(): void {
+    for (const [name, s] of Object.entries(this.sliders)) {
+      const el = document.getElementById(`${name}-val`);
+      if (el) el.textContent = String(Math.round(Number(s.value) * 100));
+    }
   }
 
   setSeed(seed: string): void {

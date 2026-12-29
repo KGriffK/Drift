@@ -1,7 +1,7 @@
 import * as Tone from 'tone';
 import type { Scene, LayerSpec } from '../chance/scene';
 import { hazeToFilterHz, hazeToWet } from './params';
-import { semitoneToRate } from './pitch';
+import { semitoneToHz, semitoneToRate } from './pitch';
 import { loadBuffer, type SampleInfo } from './samples';
 
 interface LayerNode {
@@ -14,13 +14,23 @@ interface LayerNode {
 export interface Voice {
   pan: number;
   semitone: number;
+  /** Level of the sample grain (texture). 0 for none. */
   gain: number;
+  /** Level of the soft pitched note on top. 0 or missing for none. */
+  tone?: number;
   durSec: number;
   offsetFrac: number;
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const FALLBACK: SampleInfo = { id: 'synth-air', title: 'Air', kind: 'synth' };
+
+/** [frequency ratio, level, decay as a fraction of the note length]. Each layer has its own colour. */
+const PARTIALS: Array<Array<[number, number, number]>> = [
+  [[1, 1, 1], [2, 0.35, 0.6], [3, 0.12, 0.35]],
+  [[1, 1, 1], [2.01, 0.5, 0.5], [4, 0.18, 0.3]],
+  [[1, 1, 1], [1.5, 0.3, 0.7], [2, 0.25, 0.5]],
+];
 
 export class Engine {
   private ctx!: AudioContext;
@@ -32,6 +42,8 @@ export class Engine {
   private buffers = new Map<string, AudioBuffer>();
   started = false;
   lastError = '';
+  fired = 0;
+  skipped = 0;
 
   /** Call from a tap handler: this is what unlocks audio on iOS. */
   async start(): Promise<void> {
@@ -127,11 +139,63 @@ export class Engine {
     l.panner.pan.setTargetAtTime(clamp(mix.pan, -1, 1), now, 0.15);
   }
 
-  /** Plays one short grain/note from a layer's sample. */
+  /** Plays a sample grain and/or a soft pitched note on one layer. */
   fire(layerIndex: number, v: Voice): void {
     const l = this.layers[layerIndex];
-    if (!this.started || !l || this.ctx.state !== 'running') return;
+    if (!this.started || !l) return;
+    if (this.ctx.state !== 'running') {
+      this.skipped++;
+      void this.resume();
+      return;
+    }
+    this.fired++;
+    if (v.gain > 0.001) this.grain(l, v);
+    if ((v.tone ?? 0) > 0.001) this.pluck(l, layerIndex, v);
+  }
 
+  /** A clear, pitched note: the thing you hear when you tap. */
+  private pluck(l: LayerNode, index: number, v: Voice): void {
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const freq = semitoneToHz(v.semitone);
+    const dur = clamp(0.9 + v.durSec * 0.6, 0.8, 3.5);
+    const peak = clamp(v.tone ?? 0, 0, 1) * 0.5;
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = clamp(v.pan, -1, 1);
+    pan.connect(l.gain);
+    const out = ctx.createGain();
+    out.connect(pan);
+    out.gain.setValueAtTime(0.0001, now);
+    out.gain.linearRampToValueAtTime(peak, now + 0.008);
+    out.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    for (const [ratio, amp, decay] of PARTIALS[index % PARTIALS.length]) {
+      const f = freq * ratio;
+      if (f > 12000) continue;
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(amp, now);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0001, amp * 0.02), now + dur * decay);
+      o.connect(g);
+      g.connect(out);
+      o.start(now);
+      o.stop(now + dur + 0.05);
+      o.onended = () => {
+        o.disconnect();
+        g.disconnect();
+      };
+    }
+    // Everything has ended by now. Disconnect the shared nodes.
+    setTimeout(() => {
+      out.disconnect();
+      pan.disconnect();
+    }, (dur + 0.3) * 1000);
+  }
+
+  private grain(l: LayerNode, v: Voice): void {
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const dur = clamp(v.durSec, 0.15, 6);
@@ -175,6 +239,8 @@ export class Engine {
         pan: Math.round(l.panner.pan.value * 100) / 100,
       })),
       lastError: this.lastError,
+      fired: this.fired,
+      skippedNotRunning: this.skipped,
     };
   }
 }

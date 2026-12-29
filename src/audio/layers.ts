@@ -7,7 +7,10 @@ export interface GrainEvent {
   layer: number;
   pan: number;
   semitone: number;
+  /** Level of the sample grain. */
   gain: number;
+  /** Level of the soft pitched note played with it, 0 for none. */
+  tone: number;
   durSec: number;
   /** Where in the sample the grain starts, 0..1. */
   offsetFrac: number;
@@ -58,6 +61,7 @@ export class GrainScheduler {
       pan: (this.rng.next() - 0.5) * 2 * (0.2 + 0.6 * p.drift),
       semitone: stepPentatonic(0, steps),
       gain: 0.35 + 0.25 * this.rng.next(),
+      tone: this.rng.chance(0.55) ? 0.12 + 0.18 * this.rng.next() : 0,
       durSec: (spec.grainMs / 1000) * (0.7 + 0.6 * this.rng.next()),
       offsetFrac: this.rng.next(),
     };

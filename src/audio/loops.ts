@@ -28,6 +28,9 @@ export const MAX_REPEATS = 8;
 const MIN_GAIN = 0.06;
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
+/** Density 0.5 leaves the tempo alone, 1 doubles-ish the repeat rate, 0 slows it to a third. */
+const tempoScale = (density: number) => 1.5 - clamp(density, 0, 1);
+
 /**
  * A tap starts a loop. Each repeat may change pitch and position
  * (more with higher Drift) and gets quieter until the loop fades out.
@@ -44,7 +47,15 @@ export class LoopEngine {
   }
 
   /** Starts a loop and returns the first note, to play right away. */
-  add(x: number, y: number, layer: number, durSec: number, nowMs: number, rng: Rng): NoteEvent {
+  add(
+    x: number,
+    y: number,
+    layer: number,
+    durSec: number,
+    nowMs: number,
+    rng: Rng,
+    density = 0.5,
+  ): NoteEvent {
     const loop: Loop = {
       layer,
       x: clamp(x, 0, 1),
@@ -56,25 +67,26 @@ export class LoopEngine {
       nextAt: 0,
       repeats: 0,
     };
-    loop.nextAt = nowMs + loop.intervalMs;
+    loop.nextAt = nowMs + loop.intervalMs * tempoScale(density);
     this.loops.push(loop);
     if (this.loops.length > MAX_LOOPS) this.loops.shift();
     return this.note(loop, rng);
   }
 
-  update(nowMs: number, rng: Rng, drift: number): NoteEvent[] {
+  /** Density sets how fast loops repeat. Drift sets how often a repeat changes pitch. */
+  update(nowMs: number, rng: Rng, drift: number, density = 0.5): NoteEvent[] {
     const out: NoteEvent[] = [];
     for (const loop of this.loops) {
       if (nowMs < loop.nextAt) continue;
       loop.repeats++;
       loop.gain *= 0.8;
-      if (rng.chance(0.25 + 0.6 * drift)) {
+      if (rng.chance(0.9 * drift)) {
         const dir = rng.chance(0.5) ? 1 : -1;
         const size = rng.chance(0.3) ? 2 : 1;
         loop.semitone = clamp(stepPentatonic(loop.semitone, dir * size), -24, 24);
       }
       loop.x = clamp(loop.x + (rng.next() - 0.5) * 0.3 * drift, 0, 1);
-      loop.nextAt = nowMs + loop.intervalMs * (0.85 + 0.3 * rng.next());
+      loop.nextAt = nowMs + loop.intervalMs * tempoScale(density) * (0.85 + 0.3 * rng.next());
       if (loop.gain >= MIN_GAIN && loop.repeats <= MAX_REPEATS) out.push(this.note(loop, rng));
     }
     this.loops = this.loops.filter((l) => l.gain >= MIN_GAIN && l.repeats <= MAX_REPEATS);

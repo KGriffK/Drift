@@ -72,6 +72,34 @@ describe('LoopEngine', () => {
     expect(loops.size).toBe(0);
   });
 
+  it('never changes pitch when drift is zero', () => {
+    const rng = createRng('d0');
+    const loops = new LoopEngine();
+    const seen = new Set<number>([loops.add(0.5, 0.5, 0, 1, 0, rng).semitone]);
+    for (let t = 0; t < 60000; t += 50) for (const n of loops.update(t, rng, 0)) seen.add(n.semitone);
+    expect(seen.size).toBe(1);
+  });
+
+  it('changes pitch along the way when drift is high', () => {
+    const rng = createRng('d1');
+    const loops = new LoopEngine();
+    const seen = new Set<number>([loops.add(0.5, 0.5, 0, 1, 0, rng).semitone]);
+    for (let t = 0; t < 60000; t += 50) for (const n of loops.update(t, rng, 1)) seen.add(n.semitone);
+    expect(seen.size).toBeGreaterThan(2);
+  });
+
+  it('repeats faster at higher density', () => {
+    const count = (density: number) => {
+      const rng = createRng('dens');
+      const loops = new LoopEngine();
+      loops.add(0.5, 0.5, 0, 1, 0, rng, density);
+      let n = 0;
+      for (let t = 0; t < 6000; t += 50) n += loops.update(t, rng, 0.5, density).length;
+      return n;
+    };
+    expect(count(1)).toBeGreaterThan(count(0));
+  });
+
   it('caps the number of loops and clears', () => {
     const rng = createRng('cap');
     const loops = new LoopEngine();

@@ -2,7 +2,7 @@ import './style.css';
 import { Engine } from './audio/engine';
 import { GrainScheduler } from './audio/layers';
 import { LoopEngine, type NoteEvent } from './audio/loops';
-import { xToPan } from './audio/pitch';
+import { xToPan, semitoneToY, stepPentatonic } from './audio/pitch';
 import { importFile, listPool, type SampleInfo } from './audio/samples';
 import { createRng, freshSeed, normalizeSeed, type Rng } from './chance/rng';
 import { deriveScene, type Scene, type SoundSettings } from './chance/scene';
@@ -47,14 +47,20 @@ let frames = 0;
 let fps = 0;
 let swState = 'not registered';
 let lastShakeAt = 0;
+/** Stays false, and the background stays silent, until the first tap on the canvas. */
+let awake = false;
+let lastGains: number[] = [];
+const lastPreview: Record<string, number> = {};
+const hintEl = document.getElementById('hint') as HTMLElement;
 
 const controls = new Controls({
-  onSettings: (s) => {
+  onSettings: (s, changed) => {
     settings = s;
     motion.poke(performance.now());
+    previewSetting(changed);
   },
-  onGetLost: () => void loadScene(freshSeed()),
-  onSeed: (s) => void loadScene(s),
+  onGetLost: () => void loadScene(freshSeed(), true),
+  onSeed: (s) => void loadScene(s, true),
   onFiles: (files) => void addFiles(files),
   onClear: () => shakeAway(),
   onActivity: () => motion.poke(performance.now()),
@@ -70,7 +76,7 @@ function resetPlay(): void {
   nextSelfPlay = 0;
 }
 
-async function loadScene(seedInput: string): Promise<void> {
+async function loadScene(seedInput: string, announce = false): Promise<void> {
   if (loadingScene) return;
   loadingScene = true;
   try {
@@ -89,7 +95,8 @@ async function loadScene(seedInput: string): Promise<void> {
     } catch {
       /* storage may be blocked */
     }
-    field.add(0.5, 0.5, 1.6);
+    field.haze = settings.haze;
+    if (announce) announceScene();
   } catch (e) {
     controls.toast(`Could not load sounds: ${(e as Error).message}`);
   } finally {
@@ -111,22 +118,84 @@ function initialSeed(): string {
 
 // ---------------------------------------------------------------- playing
 
-function playNote(n: NoteEvent): void {
+/** Picks the layer to play a tap on, favouring the ones you can hear most right now. */
+function pickLayer(): number {
+  const n = scene?.layers.length ?? 1;
+  const w = Array.from({ length: n }, (_, i) => (lastGains[i] ?? 0.6) ** 2 + 0.05);
+  let r = playRng.next() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < n; i++) {
+    r -= w[i];
+    if (r <= 0) return i;
+  }
+  return n - 1;
+}
+
+/** A tapped note: a clear pitched voice, with a little of the layer's texture under it. */
+function playNote(n: NoteEvent, first = false): void {
   engine.fire(n.layer, {
     pan: xToPan(n.x),
     semitone: n.semitone,
-    gain: n.gain,
+    gain: 0.4 * n.gain,
+    tone: Math.min(1, n.gain * 1.1),
     durSec: n.durSec,
     offsetFrac: n.offsetFrac,
   });
-  field.add(n.x, n.y, n.gain + 0.2);
+  field.add(n.x, first ? n.y : semitoneToY(n.semitone), n.gain + 0.2);
 }
 
 function addTap(x: number, y: number): void {
   if (!scene) return;
-  const layer = playRng.int(scene.layers.length);
+  const layer = pickLayer();
   const durSec = (scene.layers[layer].grainMs / 1000) * 2;
-  playNote(loops.add(x, y, layer, durSec, performance.now(), playRng));
+  playNote(loops.add(x, y, layer, durSec, performance.now(), playRng, settings.density), true);
+}
+
+/** A short audible answer when a slider moves, so you can hear what it does. */
+function previewSetting(which: keyof SoundSettings): void {
+  if (!begun || !scene) return;
+  const now = performance.now();
+  if (now - (lastPreview[which] ?? 0) < 220) return;
+  lastPreview[which] = now;
+  const layer = pickLayer();
+  const note = (semitone: number, delay: number) =>
+    window.setTimeout(() => {
+      engine.fire(layer, { pan: 0, semitone, gain: 0.12, tone: 0.5, durSec: 1.1, offsetFrac: playRng.next() });
+      field.add(0.5, semitoneToY(semitone), 0.5);
+    }, delay);
+
+  if (which === 'haze') {
+    note(0, 0);
+  } else if (which === 'density') {
+    // More density, a faster flurry.
+    const count = 1 + Math.round(settings.density * 4);
+    for (let i = 0; i < count; i++) note(stepPentatonic(0, i % 3), i * 90);
+  } else {
+    // More drift, a more scattered run.
+    const spread = Math.round(settings.drift * 6);
+    for (let i = 0; i < 3; i++) {
+      const steps = spread === 0 ? 0 : playRng.int(spread * 2 + 1) - spread;
+      note(stepPentatonic(0, steps), i * 130);
+    }
+  }
+}
+
+/** Get lost and typing a seed answer with one soft note per new layer. */
+function announceScene(): void {
+  if (!scene) return;
+  field.add(0.5, 0.5, 1.6);
+  scene.layers.forEach((_, i) => {
+    window.setTimeout(() => {
+      engine.fire(i, {
+        pan: (i - 1) * 0.6,
+        semitone: stepPentatonic(0, i * 2),
+        gain: 0.15,
+        tone: 0.55,
+        durSec: 1.4,
+        offsetFrac: playRng.next(),
+      });
+      field.add(0.3 + i * 0.2, semitoneToY(stepPentatonic(0, i * 2)), 0.9);
+    }, 350 + i * 150);
+  });
 }
 
 /** Shake or the clear button: loops go, the random stream changes. */
@@ -148,25 +217,33 @@ function tick(): void {
 
   scene.layers.forEach((spec, i) => {
     const m = layerMix(spec.direction, f.heading, f.tilt, layerPosition(i, scene!.layers.length), f.amount);
+    lastGains[i] = m.gain * spec.level;
     engine.setLayerMix(i, { gain: m.gain * spec.level * (1 - 0.6 * thin), pan: m.pan });
   });
-  engine.setHaze(clamp(settings.haze + f.hazeOffset, 0, 1));
-
-  for (const e of scheduler.update(now, { density: settings.density, drift: settings.drift, thin })) {
-    engine.fire(e.layer, e);
-  }
-  for (const n of loops.update(now, playRng, settings.drift)) playNote(n);
-
-  if (motion.still.isSelfPlaying(now) && now >= nextSelfPlay) {
-    addTap(playRng.range(0.1, 0.9), playRng.range(0.1, 0.9));
-    nextSelfPlay = now + playRng.range(5000, 12000);
-  }
+  const haze = clamp(settings.haze + f.hazeOffset, 0, 1);
+  engine.setHaze(haze);
+  field.haze = haze;
 
   if (hold.poll(now)) {
     motion.recenter();
     field.add(holdPos.x, holdPos.y, 1.4);
     holdFired = true;
     controls.toast('Recentred', 1200);
+  }
+
+  // Nothing plays by itself until the first tap.
+  if (!awake) return;
+
+  for (const e of scheduler.update(now, { density: settings.density, drift: settings.drift, thin })) {
+    engine.fire(e.layer, e);
+    // A faint bloom for each background grain, so Density and Drift can be seen.
+    field.add(clamp(0.5 + e.pan * 0.5, 0, 1), semitoneToY(e.semitone), 0.3);
+  }
+  for (const n of loops.update(now, playRng, settings.drift, settings.density)) playNote(n);
+
+  if (motion.still.isSelfPlaying(now) && now >= nextSelfPlay) {
+    addTap(playRng.range(0.1, 0.9), playRng.range(0.1, 0.9));
+    nextSelfPlay = now + playRng.range(5000, 12000);
   }
 }
 
@@ -239,6 +316,10 @@ function endPointer(e: PointerEvent, cancelled: boolean): void {
   hold.cancel();
   const quick = performance.now() - p.startT < 600;
   if (!cancelled && !p.moved && !multi && !holdFired && quick) {
+    if (!awake) {
+      awake = true;
+      hintEl.hidden = true;
+    }
     addTap(clamp(p.x / window.innerWidth, 0, 1), clamp(p.y / window.innerHeight, 0, 1));
   }
 }
@@ -302,8 +383,9 @@ beginBtn.addEventListener('click', async () => {
   permission = await motionPromise;
   startSensors();
 
-  await loadScene(initialSeed());
+  await loadScene(initialSeed(), false);
   begun = true;
+  hintEl.hidden = false;
   motion.poke(performance.now());
   document.getElementById('begin')!.hidden = true;
   controls.show();
@@ -357,6 +439,7 @@ if (isDebug()) {
     const f = motion.frame();
     return {
       seed: scene?.seed ?? '-',
+      awake,
       base: BASE,
       serviceWorker: swState,
       fps,

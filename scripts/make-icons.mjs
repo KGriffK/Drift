@@ -32,8 +32,8 @@ function makePng(size) {
   const stride = size * 4 + 1;
   const raw = Buffer.alloc(stride * size);
   const c = (size - 1) / 2;
-  const bg = [5, 6, 10];
-  const fg = [140, 170, 255];
+  const bg = [125, 51, 64];
+  const fg = [255, 179, 107];
   const rings = [
     [0.26, 0.9],
     [0.47, 0.55],

@@ -6,10 +6,10 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
     />
-    <meta name="theme-color" content="#05060a" />
+    <meta name="theme-color" content="#4a2545" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Drift" />
     <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
     <link rel="icon" href="%BASE_URL%icon.svg" type="image/svg+xml" />
@@ -28,9 +28,9 @@
 
     <div id="ui" hidden>
       <div class="sliders">
-        <label>Density<input id="density" type="range" min="0" max="1" step="0.01" value="0.5" /></label>
-        <label>Drift<input id="drift" type="range" min="0" max="1" step="0.01" value="0.4" /></label>
-        <label>Haze<input id="haze" type="range" min="0" max="1" step="0.01" value="0.4" /></label>
+        <label><span class="name">Density <b id="density-val"></b></span><input id="density" type="range" min="0" max="1" step="0.01" value="0.5" /></label>
+        <label><span class="name">Drift <b id="drift-val"></b></span><input id="drift" type="range" min="0" max="1" step="0.01" value="0.4" /></label>
+        <label><span class="name">Haze <b id="haze-val"></b></span><input id="haze" type="range" min="0" max="1" step="0.01" value="0.4" /></label>
       </div>
       <div class="row">
         <input
@@ -52,6 +52,7 @@
 
     <input id="file" type="file" accept="audio/*" multiple hidden />
     <div id="toast" role="status" aria-live="polite"></div>
+    <div id="hint" hidden>Tap anywhere</div>
     <pre id="debug" hidden></pre>
 
     <script type="module" src="/src/main.ts"></script>
