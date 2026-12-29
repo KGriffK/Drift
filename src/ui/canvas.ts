@@ -32,6 +32,9 @@ export class Bloomfield {
   /** 0..1. More haze means a warmer fog and softer, wider circles. */
   haze = 0.4;
 
+  /** With "reduce motion" set, the sky holds still and blooms fade in place instead of growing. */
+  private reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available');
@@ -84,7 +87,8 @@ export class Bloomfield {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
 
-    const secs = now / 1000;
+    const still = this.reduceMotion.matches;
+    const secs = still ? 0 : now / 1000;
     const sky = ctx.createLinearGradient(0, 0, 0, h);
     for (const s of SKY) {
       const a = (secs / s.period) * Math.PI * 2 + s.phase;
@@ -110,7 +114,7 @@ export class Bloomfield {
     this.blooms = this.blooms.filter((b) => now - b.born < b.life);
     for (const b of this.blooms) {
       const p = (now - b.born) / b.life;
-      const ease = 1 - Math.pow(1 - p, 3);
+      const ease = still ? 0.6 : 1 - Math.pow(1 - p, 3);
       const r = reach * (0.05 + 0.3 * Math.min(1.3, 0.5 + b.size * 0.5) * ease) * (1 + hz * 0.35);
       const alpha = Math.pow(1 - p, 1.6) * 0.6;
       const cx = b.x * w;

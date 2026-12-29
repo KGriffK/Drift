@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createRng } from '../chance/rng';
 import { DEFAULT_VOICE, VOICES, isVoiceId } from './voices';
-import { CHORDS, tapShape } from './taps';
+import { CHORDS, FULL_PRESS_MS, tapShape } from './taps';
 
 const many = (x: number, y: number, press: number, n = 300) => {
   const rng = createRng(`taps:${x}:${y}:${press}`);
@@ -53,7 +53,7 @@ describe('tapShape', () => {
 
   it('rings longer and starts softer after a longer press', () => {
     const quick = many(0.5, 0.5, 0);
-    const long = many(0.5, 0.5, 600);
+    const long = many(0.5, 0.5, FULL_PRESS_MS);
     expect(mean(long.map((s) => s.length))).toBeGreaterThan(mean(quick.map((s) => s.length)) * 1.5);
     expect(mean(long.map((s) => s.attack))).toBeGreaterThan(mean(quick.map((s) => s.attack)));
   });

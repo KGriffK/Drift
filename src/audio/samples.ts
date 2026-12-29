@@ -1,6 +1,7 @@
 import { hashString } from '../chance/rng';
 import { TEXTURE_RECIPES, SYNTH_SAMPLE_RATE, renderTexture, rmsGain } from './synth';
 import { getClip, listClips, saveClip } from './store';
+import { encodeWav } from './wav';
 
 export interface SampleInfo {
   id: string;
@@ -43,14 +44,27 @@ export async function listPool(): Promise<SampleInfo[]> {
   return pool;
 }
 
-/** Same file name and size always gives the same id. */
-export function userClipId(file: { name: string; size: number }): string {
-  return `user-${hashString(`${file.name}:${file.size}`).toString(36)}`;
+/** Imported clips keep at most this much audio. */
+export const MAX_CLIP_SECONDS = 60;
+
+/** Same name, size and modification time give the same id, so re-adding a file replaces it. */
+export function userClipId(file: { name: string; size: number; lastModified?: number }): string {
+  return `user-${hashString(`${file.name}:${file.size}:${file.lastModified ?? 0}`).toString(36)}`;
 }
 
-export async function importFile(file: File): Promise<SampleInfo> {
+/**
+ * Decodes the file once, keeps the first MAX_CLIP_SECONDS as a mono WAV, and
+ * stores that. A file that can't be decoded throws here, at import, instead of
+ * failing later inside a scene.
+ */
+export async function importFile(
+  file: File,
+  decode: (bytes: ArrayBuffer) => Promise<AudioBuffer>,
+): Promise<SampleInfo> {
+  const buf = await decode(await file.arrayBuffer());
+  if (buf.length === 0) throw new Error('The file has no sound in it');
   const id = userClipId(file);
-  await saveClip({ id, name: file.name, blob: file });
+  await saveClip({ id, name: file.name, blob: encodeWav(buf, MAX_CLIP_SECONDS) });
   return { id, title: file.name, kind: 'user' };
 }
 

@@ -3,22 +3,26 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A pocket derive instrument: chance deals the sounds, you disturb them.",
+  "description": "A pocket dérive instrument: chance deals the sounds, you disturb them.",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "icons": "node scripts/make-icons.mjs",
     "predev": "node scripts/make-icons.mjs",
-    "dev": "vite --host",
+    "dev": "vite",
+    "dev:phone": "node scripts/make-icons.mjs && vite --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "node scripts/make-icons.mjs && tsc --noEmit && vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview",
+    "preview:phone": "vite preview --host"
   },
-  "dependencies": {},
   "devDependencies": {
-    "@types/node": "^20.16.0",
+    "@types/node": "^24.19.5",
     "typescript": "~5.6.3",
-    "vite": "^5.4.10",
-    "vitest": "^2.1.4"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }

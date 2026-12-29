@@ -268,9 +268,25 @@ export class Engine {
     return this.started ? String(this.ctx.state) : 'not started';
   }
 
-  async setScene(scene: Scene, pool: readonly SampleInfo[]): Promise<void> {
+  /** Decodes audio bytes with the running context. Used when importing a clip. */
+  async decode(bytes: ArrayBuffer): Promise<AudioBuffer> {
+    if (!this.ctx) throw new Error('Audio has not started yet');
+    return this.ctx.decodeAudioData(bytes);
+  }
+
+  /** Drops a cached buffer, for example after its clip was removed. */
+  forget(id: string): void {
+    this.buffers.delete(id);
+  }
+
+  /**
+   * Builds the layers for a scene. Returns the titles of any sounds that could
+   * not be loaded; those layers use a built-in texture instead.
+   */
+  async setScene(scene: Scene, pool: readonly SampleInfo[]): Promise<string[]> {
     const infos = new Map(pool.map((p) => [p.id, p]));
     const next: LayerNode[] = [];
+    const failed: string[] = [];
     for (const spec of scene.layers) {
       const info = infos.get(spec.sampleId) ?? FALLBACK;
       let buffer: AudioBuffer;
@@ -278,6 +294,7 @@ export class Engine {
         buffer = await this.bufferFor(info);
       } catch (e) {
         this.lastError = `${info.id}: ${(e as Error).message}`;
+        failed.push(info.title);
         buffer = await this.bufferFor(FALLBACK);
       }
       const gain = this.ctx.createGain();
@@ -298,6 +315,7 @@ export class Engine {
         l.panner.disconnect();
       }
     }, 3000);
+    return failed;
   }
 
   private async bufferFor(info: SampleInfo): Promise<AudioBuffer> {

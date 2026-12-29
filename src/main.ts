@@ -4,9 +4,10 @@ import { GrainScheduler } from './audio/layers';
 import { LoopEngine, type NoteEvent } from './audio/loops';
 import { semitoneToY, stepPentatonic, xToPan } from './audio/pitch';
 import { importFile, listPool, type SampleInfo } from './audio/samples';
-import { tapShape } from './audio/taps';
+import { listClips, removeClip } from './audio/store';
+import { FULL_PRESS_MS, tapShape } from './audio/taps';
 import { DEFAULT_VOICE, isVoiceId, type VoiceId } from './audio/voices';
-import { createRng, freshSeed, normalizeSeed, type Rng } from './chance/rng';
+import { createRng, formatSeed, freshSeed, normalizeSeed, type Rng } from './chance/rng';
 import { deriveScene, type Scene, type SoundSettings } from './chance/scene';
 import { MotionController } from './motion/controller';
 import { motionToSound, type MotionSound } from './motion/effects';
@@ -21,20 +22,25 @@ import {
 import { MotionSource } from './motion/source';
 import { clamp } from './motion/smoothing';
 import { Bloomfield } from './ui/canvas';
-import { Controls } from './ui/controls';
+import { Controls, MAX_SEED_LENGTH } from './ui/controls';
 import { isDebug, startDebugPanel } from './ui/debug';
 
 const BASE = import.meta.env.BASE_URL;
 const SEED_KEY = 'drift.seed';
 const VOICE_KEY = 'drift.voice';
-const MAX_IMPORT_BYTES = 60 * 1024 * 1024;
+/** Bigger files take too much memory to decode on a phone. */
+const MAX_IMPORT_BYTES = 12 * 1024 * 1024;
+/** A press this long recentres motion. Anything shorter is a tap, softer the longer it is. */
+const HOLD_MS = FULL_PRESS_MS;
+/** The hold ring appears this long into a press, so ordinary taps don't flash it. */
+const HOLD_RING_DELAY_MS = 250;
 
 const canvasEl = document.getElementById('field') as HTMLCanvasElement;
 const engine = new Engine();
 const field = new Bloomfield(canvasEl);
 const motion = new MotionController(performance.now());
 const loops = new LoopEngine();
-const hold = new HoldDetector(700, 12);
+const hold = new HoldDetector(HOLD_MS, 12);
 
 let pool: SampleInfo[] = [];
 let scene: Scene | null = null;
@@ -51,7 +57,7 @@ let frames = 0;
 let fps = 0;
 let swState = 'not registered';
 let lastShakeAt = 0;
-/** Stays false, and the background stays silent, until the first tap on the canvas. */
+/** Stays false, and the background stays silent, until the first tap. */
 let awake = false;
 let lastGains: number[] = [];
 const lastPreview: Record<string, number> = {};
@@ -60,12 +66,15 @@ let pausedAt = 0;
 let resetting = false;
 let motionOn = false;
 let voice: VoiceId = DEFAULT_VOICE;
+let wakeLock: WakeLockSentinel | null = null;
 /** What movement is doing to the notes right now. Updated every tick. */
 let currentSound: MotionSound = { densityBoost: 0, transposeSteps: 0, panBias: 0 };
 
 const hintEl = document.getElementById('hint') as HTMLElement;
 const pausedEl = document.getElementById('paused') as HTMLElement;
-const helpEl = document.getElementById('help') as HTMLElement;
+const helpEl = document.getElementById('help') as HTMLDialogElement;
+const ringEl = document.getElementById('hold-ring') as HTMLElement;
+const beginEl = document.getElementById('begin') as HTMLElement;
 
 /** Delayed notes (previews, the Get lost chime). Tracked so Reset can cancel them. */
 const timers = new Set<number>();
@@ -89,8 +98,10 @@ const controls = new Controls({
   },
   onGetLost: () => void loadScene(freshSeed(), true),
   onSeed: (s) => void loadScene(s, true),
+  onShare: () => void shareSeed(),
   onFiles: (files) => void addFiles(files),
-  onClear: () => void resetAll(),
+  onRemoveClip: (id) => void removeUserClip(id),
+  onReset: () => void resetAll(),
   onActivity: () => motion.poke(performance.now()),
   onPause: () => void setPaused(!paused),
   onMotion: () => toggleMotion(),
@@ -100,6 +111,8 @@ const controls = new Controls({
 
 // ---------------------------------------------------------------- scenes
 
+const cleanSeed = (s: string) => normalizeSeed(s).slice(0, MAX_SEED_LENGTH);
+
 function resetPlay(): void {
   if (!scene) return;
   playRng = createRng(`play:${scene.seed}:${epoch}`);
@@ -108,44 +121,85 @@ function resetPlay(): void {
   nextSelfPlay = 0;
 }
 
+/** Saves the seed for next time and puts it in the address bar, so a copied link opens this scene. */
+function rememberSeed(seed: string): void {
+  try {
+    localStorage.setItem(SEED_KEY, seed);
+  } catch {
+    /* storage may be blocked */
+  }
+  try {
+    const url = new URL(location.href);
+    url.searchParams.set('seed', seed);
+    history.replaceState(history.state, '', url);
+  } catch {
+    /* ignore */
+  }
+}
+
+function couldNotPlay(titles: string[]): void {
+  if (!titles.length) return;
+  controls.toast(
+    `Couldn't play ${titles.join(', ')}, so a built-in sound is used instead. You can remove it under More.`,
+    0,
+    'error',
+  );
+}
+
 async function loadScene(seedInput: string, announce = false): Promise<void> {
   if (loadingScene) return;
   loadingScene = true;
   try {
-    const seed = normalizeSeed(seedInput) || freshSeed();
+    const seed = cleanSeed(seedInput) || freshSeed();
     pool = await listPool();
     const next = deriveScene(seed, pool.map((p) => p.id));
-    await engine.setScene(next, pool);
+    const failed = await engine.setScene(next, pool);
     scene = next;
     settings = { ...next.settings };
     epoch = 0;
     resetPlay();
     controls.setSettings(settings);
     controls.setSeed(seed);
-    try {
-      localStorage.setItem(SEED_KEY, seed);
-    } catch {
-      /* storage may be blocked */
-    }
+    rememberSeed(seed);
     field.haze = settings.haze;
     if (announce) announceScene();
+    couldNotPlay(failed);
   } catch (e) {
-    controls.toast(`Could not load sounds: ${(e as Error).message}`);
+    controls.toast(`Could not load sounds: ${(e as Error).message}`, 0, 'error');
   } finally {
     loadingScene = false;
   }
 }
 
 function initialSeed(): string {
-  const fromUrl = new URLSearchParams(location.search).get('seed');
-  if (fromUrl && normalizeSeed(fromUrl)) return normalizeSeed(fromUrl);
+  const fromUrl = cleanSeed(new URLSearchParams(location.search).get('seed') ?? '');
+  if (fromUrl) return fromUrl;
   try {
-    const saved = localStorage.getItem(SEED_KEY);
+    const saved = cleanSeed(localStorage.getItem(SEED_KEY) ?? '');
     if (saved) return saved;
   } catch {
     /* ignore */
   }
   return freshSeed();
+}
+
+/** Share sheet where there is one, otherwise copy the link. */
+async function shareSeed(): Promise<void> {
+  if (!scene) return;
+  const url = new URL(BASE, location.origin);
+  url.searchParams.set('seed', scene.seed);
+  const link = url.href;
+  try {
+    if (typeof navigator.share === 'function') {
+      await navigator.share({ title: 'Drift', text: `Drift seed ${formatSeed(scene.seed)}`, url: link });
+      return;
+    }
+    await navigator.clipboard.writeText(link);
+    controls.toast('Link copied', 1800);
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') return; // the share sheet was closed
+    controls.toast(`Couldn't share or copy. The link is ${link}`, 0, 'error');
+  }
 }
 
 // ---------------------------------------------------------------- playing
@@ -190,6 +244,15 @@ function addTap(x: number, y: number, pressMs = 0): void {
   const durSec = (scene.layers[layer].grainMs / 1000) * 2;
   const shape = tapShape(x, y, pressMs, playRng);
   playNote(loops.add(x, y, layer, durSec, performance.now(), playRng, settings.density, shape), true);
+}
+
+/** A tap from the screen or the keyboard. The first one wakes the background. */
+function tapAt(x: number, y: number, pressMs: number): void {
+  if (!awake) {
+    awake = true;
+    hintEl.hidden = true;
+  }
+  addTap(clamp(x, 0, 1), clamp(y, 0, 1), pressMs);
 }
 
 /** A short audible answer when a dial moves, so you can hear what it does. */
@@ -309,6 +372,29 @@ function toggleMotion(): void {
   });
 }
 
+// ---------------------------------------------------------------- screen wake lock
+
+/** Keeps the screen on while playing. Browsers drop the lock whenever the page is hidden. */
+async function keepAwake(on: boolean): Promise<void> {
+  if (!on) {
+    const held = wakeLock;
+    wakeLock = null;
+    await held?.release().catch(() => undefined);
+    return;
+  }
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  if (wakeLock && !wakeLock.released) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+  } catch {
+    /* optional: low battery mode or an old browser can refuse */
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && begun && !paused) void keepAwake(true);
+});
+
 // ---------------------------------------------------------------- pause, reset, help
 
 async function setPaused(p: boolean): Promise<void> {
@@ -316,16 +402,19 @@ async function setPaused(p: boolean): Promise<void> {
   paused = p;
   controls.setPaused(p);
   pausedEl.hidden = !p;
+  hintEl.hidden = p || awake;
   if (p) {
     pausedAt = performance.now();
     pointers.clear();
-    hold.cancel();
+    cancelHold();
+    void keepAwake(false);
     await engine.pause();
   } else {
     await engine.unpause();
     // Time stood still, so push repeats back by as long as we were paused.
     loops.shift(performance.now() - pausedAt);
     motion.poke(performance.now());
+    void keepAwake(true);
   }
 }
 
@@ -343,14 +432,16 @@ async function resetAll(): Promise<void> {
     resetPlay();
     motion.recenter();
     field.clear();
+    const wasPaused = paused;
     paused = false;
     controls.setPaused(false);
     pausedEl.hidden = true;
     pointers.clear();
-    hold.cancel();
+    cancelHold();
     await engine.silenceAll();
     hintEl.hidden = false;
     motion.poke(performance.now());
+    if (wasPaused) void keepAwake(true);
     controls.toast('Reset. Tap to start again.', 2500);
   } finally {
     resetting = false;
@@ -358,20 +449,16 @@ async function resetAll(): Promise<void> {
 }
 
 function openHelp(): void {
+  controls.closePanels();
   document.getElementById('help-motion')!.textContent =
     `Motion: ${motionOn ? 'on' : 'off'} (${describePermissions(permission)}).`;
-  helpEl.hidden = false;
+  if (!helpEl.open) helpEl.showModal();
 }
-const closeHelp = () => {
-  helpEl.hidden = true;
-};
-document.getElementById('help-close')!.addEventListener('click', closeHelp);
+// A click on the backdrop lands on the dialog element itself.
 helpEl.addEventListener('click', (e) => {
-  if (e.target === helpEl) closeHelp();
+  if (e.target === helpEl) helpEl.close();
 });
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeHelp();
-});
+helpEl.querySelectorAll('[data-close-help]').forEach((b) => b.addEventListener('click', () => helpEl.close()));
 
 /** Shake: loops go, the random stream changes. */
 function shakeAway(): void {
@@ -383,6 +470,35 @@ function shakeAway(): void {
 }
 
 motion.onShake = shakeAway;
+
+// ---------------------------------------------------------------- keyboard
+
+/**
+ * 1 to 9 play notes from low to high, Space pauses, H opens help, Escape closes
+ * panels. The help dialog handles its own Escape.
+ */
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    controls.closePanels(true);
+    return;
+  }
+  if (!begun || helpEl.open || e.metaKey || e.ctrlKey || e.altKey) return;
+  const target = e.target as HTMLElement;
+  if (target.closest('input, textarea, [role="slider"], [role="radiogroup"]')) return;
+
+  if (e.key === ' ') {
+    if (target.closest('button, summary')) return; // let Space press the focused button
+    e.preventDefault();
+    void setPaused(!paused);
+  } else if (e.key === 'h' || e.key === 'H' || e.key === '?') {
+    openHelp();
+  } else if (/^[1-9]$/.test(e.key) && !e.repeat && !paused && !resetting) {
+    const k = (Number(e.key) - 1) / 8;
+    controls.closePanels();
+    motion.poke(performance.now());
+    tapAt(0.1 + 0.8 * k, 0.9 - 0.8 * k, 0);
+  }
+});
 
 // ---------------------------------------------------------------- the loop
 
@@ -402,12 +518,7 @@ function tick(): void {
   engine.setHaze(haze);
   field.haze = haze;
 
-  if (hold.poll(now)) {
-    motion.recenter();
-    field.add(holdPos.x, holdPos.y, 1.4, scene.layers[0].direction);
-    holdFired = true;
-    controls.toast('Recentred', 1200);
-  }
+  if (hold.poll(now)) recentreAt(holdPos.x, holdPos.y);
 
   // Nothing plays by itself until the first tap.
   if (!awake) return;
@@ -441,10 +552,42 @@ const pointers = new Map<number, Ptr>();
 let multi = false;
 let holdFired = false;
 const holdPos = { x: 0.5, y: 0.5 };
+let ringTimer = 0;
+
+/** Shows a ring closing in on the finger, so a hold doesn't come as a surprise. */
+function armRing(x: number, y: number): void {
+  window.clearTimeout(ringTimer);
+  ringTimer = window.setTimeout(() => {
+    ringEl.style.left = `${x}px`;
+    ringEl.style.top = `${y}px`;
+    ringEl.classList.remove('on');
+    void ringEl.offsetWidth; // restart the animation
+    ringEl.classList.add('on');
+  }, HOLD_RING_DELAY_MS);
+}
+
+function cancelHold(): void {
+  hold.cancel();
+  window.clearTimeout(ringTimer);
+  ringEl.classList.remove('on');
+}
+
+function recentreAt(x: number, y: number): void {
+  holdFired = true;
+  cancelHold();
+  motion.recenter();
+  if (scene) field.add(x, y, 1.4, scene.layers[0].direction);
+  controls.toast('Recentred', 1200);
+}
 
 canvasEl.addEventListener('pointerdown', (e) => {
-  if (!begun || paused || resetting) return;
+  if (!begun || resetting) return;
   controls.closePanels();
+  if (paused) {
+    controls.nudgePause();
+    controls.toast('Paused. Press Play to carry on.', 1800);
+    return;
+  }
   canvasEl.setPointerCapture(e.pointerId);
   const now = performance.now();
   motion.poke(now);
@@ -462,9 +605,10 @@ canvasEl.addEventListener('pointerdown', (e) => {
     holdPos.x = e.clientX / window.innerWidth;
     holdPos.y = e.clientY / window.innerHeight;
     hold.start(now, e.clientX, e.clientY);
+    armRing(e.clientX, e.clientY);
   } else {
     multi = true;
-    hold.cancel();
+    cancelHold();
   }
 });
 
@@ -476,9 +620,9 @@ canvasEl.addEventListener('pointermove', (e) => {
   const dy = e.clientY - p.y;
   p.x = e.clientX;
   p.y = e.clientY;
-  if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 12) {
+  if (!p.moved && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 12) {
     p.moved = true;
-    hold.move(e.clientX, e.clientY);
+    cancelHold();
   }
   if (pointers.size >= 2) {
     // Two fingers: sideways turns around, up/down changes haze.
@@ -490,44 +634,107 @@ canvasEl.addEventListener('pointermove', (e) => {
   }
 });
 
+/**
+ * Lifting a finger. Shorter than HOLD_MS is a tap; at HOLD_MS or longer it is a
+ * hold. The tick usually fires the hold first, but if the finger lifts between
+ * ticks the hold still counts, so there is no length of press that does nothing.
+ */
 function endPointer(e: PointerEvent, cancelled: boolean): void {
   const p = pointers.get(e.pointerId);
   if (!p) return;
   pointers.delete(e.pointerId);
-  hold.cancel();
+  cancelHold();
+  if (cancelled || p.moved || multi || holdFired) return;
   const pressMs = performance.now() - p.startT;
-  if (!cancelled && !p.moved && !multi && !holdFired && pressMs < 600) {
-    if (!awake) {
-      awake = true;
-      hintEl.hidden = true;
-    }
-    addTap(clamp(p.x / window.innerWidth, 0, 1), clamp(p.y / window.innerHeight, 0, 1), pressMs);
-  }
+  const x = p.x / window.innerWidth;
+  const y = p.y / window.innerHeight;
+  if (pressMs < HOLD_MS) tapAt(x, y, pressMs);
+  else recentreAt(x, y);
 }
 canvasEl.addEventListener('pointerup', (e) => endPointer(e, false));
 canvasEl.addEventListener('pointercancel', (e) => endPointer(e, true));
 
-// ---------------------------------------------------------------- audio import
+// ---------------------------------------------------------------- your own audio
+
+const isAudioFile = (f: File) =>
+  f.type.startsWith('audio/') || /\.(wav|mp3|ogg|m4a|aac|flac|opus|webm|aif|aiff)$/i.test(f.name);
+
+async function refreshClips(): Promise<void> {
+  const clips = await listClips();
+  controls.setClips(clips.map((c) => ({ id: c.id, name: c.name, bytes: c.blob.size })));
+}
+
+/** Puts a new clip into the loudest layer right away, so you hear it without a new scene. */
+async function useClipNow(info: SampleInfo): Promise<void> {
+  if (!scene || loadingScene) return;
+  loadingScene = true;
+  try {
+    let loudest = 0;
+    scene.layers.forEach((_, i) => {
+      if ((lastGains[i] ?? 0) > (lastGains[loudest] ?? 0)) loudest = i;
+    });
+    const next: Scene = {
+      ...scene,
+      layers: scene.layers.map((l, i) => (i === loudest ? { ...l, sampleId: info.id } : l)),
+    };
+    couldNotPlay(await engine.setScene(next, pool));
+    scene = next;
+  } finally {
+    loadingScene = false;
+  }
+}
 
 async function addFiles(files: File[]): Promise<void> {
-  const ok = files.filter(
-    (f) => (f.type.startsWith('audio/') || /\.(wav|mp3|ogg|m4a|aac|flac|opus|webm)$/i.test(f.name)) && f.size <= MAX_IMPORT_BYTES,
-  );
-  const skipped = files.length - ok.length;
-  let added = 0;
+  if (!begun) {
+    controls.toast('Press Begin first, then add your audio.', 3000);
+    return;
+  }
+  const audio = files.filter(isAudioFile);
+  const notAudio = files.length - audio.length;
+  const tooBig = audio.filter((f) => f.size > MAX_IMPORT_BYTES);
+  const ok = audio.filter((f) => f.size <= MAX_IMPORT_BYTES);
+
+  const added: SampleInfo[] = [];
+  const unreadable: string[] = [];
+  if (ok.length) controls.toast(ok.length > 1 ? `Adding ${ok.length} clips…` : `Adding ${ok[0].name}…`, 60_000);
   for (const f of ok) {
     try {
-      await importFile(f);
-      added++;
-    } catch (e) {
-      controls.toast(`Could not store ${f.name}: ${(e as Error).message}`);
+      added.push(await importFile(f, (bytes) => engine.decode(bytes)));
+    } catch {
+      unreadable.push(f.name);
     }
   }
-  pool = await listPool();
+
+  if (added.length) {
+    // Ask the browser not to clear stored clips when space runs low. It may say no.
+    void navigator.storage?.persist?.().catch(() => false);
+    pool = await listPool();
+    await useClipNow(added[added.length - 1]);
+    await refreshClips();
+  }
+
   const parts: string[] = [];
-  if (added) parts.push(`Added ${added} clip${added > 1 ? 's' : ''}. Tap Get lost to hear ${added > 1 ? 'them' : 'it'} in the mix.`);
-  if (skipped) parts.push(`${skipped} skipped (not audio, or over 60 MB).`);
-  if (parts.length) controls.toast(parts.join(' '), 5000);
+  if (added.length === 1) parts.push(`Added ${added[0].title}. It's in the mix now.`);
+  else if (added.length > 1) parts.push(`Added ${added.length} clips. The last one is in the mix now.`);
+  if (unreadable.length) parts.push(`Couldn't read ${unreadable.join(', ')}. Try WAV or MP3.`);
+  if (tooBig.length) parts.push(`Over 12 MB, skipped: ${tooBig.map((f) => f.name).join(', ')}.`);
+  if (notAudio) parts.push(`${notAudio} file${notAudio > 1 ? 's' : ''} skipped: not audio.`);
+  const failed = unreadable.length + tooBig.length + notAudio > 0;
+  if (parts.length) controls.toast(parts.join(' '), 5000, failed ? 'error' : 'info');
+}
+
+async function removeUserClip(id: string): Promise<void> {
+  try {
+    await removeClip(id);
+  } catch (e) {
+    controls.toast(`Couldn't remove it: ${(e as Error).message}`, 0, 'error');
+    return;
+  }
+  engine.forget(id);
+  pool = await listPool();
+  await refreshClips();
+  const inUse = scene?.layers.some((l) => l.sampleId === id);
+  controls.toast(inUse ? 'Removed. It keeps playing until you press Get lost.' : 'Removed.', 2500);
 }
 
 // ---------------------------------------------------------------- begin
@@ -537,6 +744,7 @@ const beginNote = document.getElementById('begin-note') as HTMLElement;
 
 beginBtn.addEventListener('click', async () => {
   beginBtn.disabled = true;
+  beginNote.textContent = '';
   // Both permission prompts and the audio unlock must start inside this tap,
   // before any await.
   const motionPromise = requestMotionPermissions();
@@ -544,7 +752,11 @@ beginBtn.addEventListener('click', async () => {
   try {
     await enginePromise;
   } catch (e) {
-    beginNote.textContent = `Audio could not start: ${(e as Error).message}`;
+    // The technical detail goes to the console and the debug panel, not the screen.
+    console.warn('Drift: audio could not start.', e);
+    engine.lastError = (e as Error).message;
+    beginNote.textContent =
+      "Sound couldn't start in this browser. Try Safari or Chrome. On iPhone, Lockdown Mode blocks it.";
     beginBtn.disabled = false;
     return;
   }
@@ -562,20 +774,21 @@ beginBtn.addEventListener('click', async () => {
   controls.setVoice(voice);
 
   await loadScene(initialSeed(), false);
+  await refreshClips();
   begun = true;
   hintEl.hidden = false;
   motion.poke(performance.now());
-  document.getElementById('begin')!.hidden = true;
+  // Fade the Begin screen into the sky that is already drawing behind it.
+  beginEl.classList.add('gone');
+  window.setTimeout(() => {
+    beginEl.hidden = true;
+  }, 700);
   controls.show();
 
   if (!motionOn) {
-    controls.toast('Motion is off. Drag with one or two fingers, or tap the phone button.', 5000);
+    controls.toast('Motion is off. Drag with one or two fingers, or tap the Motion button.', 5000);
   }
-  try {
-    await (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<unknown> } }).wakeLock?.request('screen');
-  } catch {
-    /* optional */
-  }
+  void keepAwake(true);
 });
 
 // ---------------------------------------------------------------- timers
@@ -634,6 +847,7 @@ if (isDebug()) {
       resetting,
       motionOn,
       voice,
+      wakeLock: wakeLock && !wakeLock.released ? 'held' : 'off',
       pendingTimers: timers.size,
       base: BASE,
       serviceWorker: swState,

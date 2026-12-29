@@ -1,11 +1,40 @@
+/* ---------------------------------------------------------------- tokens
+ * One warm dusk palette. The canvas sky (src/ui/canvas.ts) uses the same
+ * plum, wine and ember stops; change them together.
+ */
 :root {
   color-scheme: dark;
-  --bg: #4a2545;
+
+  --plum: #4a2545;
+  --wine: #7d3340;
+  --ember: #b5523f;
+  --sky: linear-gradient(180deg, var(--plum), var(--wine) 55%, var(--ember));
+  --card: linear-gradient(170deg, #5a2a4c, #8a3a45);
+
   --fg: #ffe9d0;
+  --fg-strong: #fff3e2;
   --dim: #f0c3a4;
   --line: #e9a98f;
   --accent: #ffb36b;
-  --glass: rgba(50, 16, 40, 0.42);
+
+  /* Light washes on buttons and fields. */
+  --tint: rgba(255, 233, 208, 0.08);
+  --tint-hover: rgba(255, 233, 208, 0.14);
+  --tint-on: rgba(255, 233, 208, 0.22);
+  --tint-press: rgba(255, 233, 208, 0.28);
+
+  /* Dark glass behind controls and text. */
+  --surface: rgba(50, 16, 40, 0.6);
+  --surface-strong: rgba(50, 16, 40, 0.86);
+  --scrim: rgba(40, 12, 34, 0.6);
+
+  --error-bg: rgba(112, 22, 34, 0.95);
+  --error-line: #ff9f8f;
+
+  /* Dial colours, also used for their labels and tips. */
+  --density: #ffd27a;
+  --drift: #8fd6b8;
+  --haze: #d6a6e6;
 }
 
 * {
@@ -17,7 +46,7 @@ html,
 body {
   margin: 0;
   height: 100%;
-  background: linear-gradient(180deg, #4a2545, #7d3340 55%, #b5523f);
+  background: var(--sky);
   color: var(--fg);
   font: 14px/1.4 system-ui, -apple-system, sans-serif;
   overflow: hidden;
@@ -36,8 +65,55 @@ body {
   display: none !important;
 }
 
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--tint);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.55rem 1.2rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:active {
+  background: var(--tint-press);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  button:not(:disabled):hover {
+    background: var(--tint-hover);
+  }
+  .icon.on:hover,
+  .voice.sel:hover {
+    background: var(--tint-press);
+  }
+}
+
 /* ---------------------------------------------------------------- begin */
 
+/* The Begin screen is a light scrim over the canvas sky, so pressing Begin fades into the app. */
 #begin {
   position: fixed;
   inset: 0;
@@ -46,10 +122,16 @@ body {
   align-items: center;
   justify-content: center;
   gap: 1.2rem;
-  background: linear-gradient(165deg, #4a2545 0%, #9a3f48 55%, #e58a4e 100%);
+  background: linear-gradient(180deg, rgba(40, 12, 34, 0.15), rgba(40, 12, 34, 0.45));
   text-align: center;
   padding: 2rem;
   z-index: 10;
+  transition: opacity 0.6s ease;
+}
+
+#begin.gone {
+  opacity: 0;
+  pointer-events: none;
 }
 
 #begin h1 {
@@ -58,7 +140,7 @@ body {
   letter-spacing: 0.4em;
   margin: 0;
   padding-left: 0.4em;
-  color: #fff3e2;
+  color: var(--fg-strong);
 }
 
 #begin p {
@@ -66,22 +148,21 @@ body {
   max-width: 22rem;
 }
 
-button {
-  font: inherit;
-  color: var(--fg);
-  background: rgba(255, 233, 208, 0.08);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 0.55rem 1.2rem;
-  cursor: pointer;
+#begin .small {
+  font-size: 0.85rem;
+  color: var(--dim);
 }
 
-button:active {
-  background: rgba(255, 233, 208, 0.25);
+#begin-note:empty {
+  display: none;
 }
 
-button:disabled {
-  opacity: 0.5;
+#begin-note {
+  color: var(--fg-strong);
+  background: var(--error-bg);
+  border: 1px solid var(--error-line);
+  border-radius: 0.8rem;
+  padding: 0.5rem 0.9rem;
 }
 
 #begin-btn {
@@ -90,6 +171,8 @@ button:disabled {
   letter-spacing: 0.2em;
   background: rgba(255, 233, 208, 0.18);
 }
+
+/* ---------------------------------------------------------------- overlays */
 
 #hint,
 #paused {
@@ -119,6 +202,50 @@ button:disabled {
   }
 }
 
+/* A ring that closes in on the finger during a press and hold. */
+#hold-ring {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 76px;
+  height: 76px;
+  margin: -38px 0 0 -38px;
+  border: 2px solid var(--fg-strong);
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+}
+
+#hold-ring.on {
+  animation: hold-close 450ms linear forwards;
+}
+
+@keyframes hold-close {
+  from {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+}
+
+#drop {
+  position: fixed;
+  inset: 1rem;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--fg);
+  border-radius: 1.4rem;
+  background: var(--scrim);
+  font-size: 1.1rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
 /* ---------------------------------------------------------------- dock */
 
 #ui {
@@ -132,6 +259,7 @@ button:disabled {
   align-items: center;
   gap: 0.6rem;
   pointer-events: none;
+  touch-action: manipulation;
 }
 
 #ui > * {
@@ -160,7 +288,7 @@ button:disabled {
   gap: 0.7rem;
   padding: 0.8rem 1rem;
   border-radius: 1.8rem;
-  background: var(--glass);
+  background: var(--surface);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
 }
@@ -168,6 +296,7 @@ button:disabled {
 .dials {
   display: flex;
   gap: 1.4rem;
+  margin-bottom: 1.1rem; /* room for the labels */
 }
 
 .buttons {
@@ -183,6 +312,19 @@ button:disabled {
   color: var(--fg);
   outline: none;
   cursor: ns-resize;
+}
+
+#dial-density,
+.c-density {
+  --c: var(--density);
+}
+#dial-drift,
+.c-drift {
+  --c: var(--drift);
+}
+#dial-haze,
+.c-haze {
+  --c: var(--haze);
 }
 
 .dial .ring {
@@ -233,6 +375,19 @@ button:disabled {
   stroke: currentColor;
 }
 
+.dial-label {
+  position: absolute;
+  top: calc(100% + 0.2rem);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--c);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .dial:focus-visible {
   outline: 2px solid var(--c);
   outline-offset: 3px;
@@ -248,8 +403,15 @@ button:disabled {
   border-radius: 50%;
 }
 
+.icon.sm {
+  width: 38px;
+  height: 38px;
+  flex: none;
+}
+
 .icon svg,
-.voice svg {
+.voice svg,
+svg.hi {
   width: 24px;
   height: 24px;
   fill: none;
@@ -259,9 +421,14 @@ button:disabled {
   stroke-linejoin: round;
 }
 
+.icon.sm svg {
+  width: 20px;
+  height: 20px;
+}
+
 .icon.on {
-  background: rgba(255, 233, 208, 0.22);
-  border-color: #fff3e2;
+  background: var(--tint-on);
+  border-color: var(--fg-strong);
 }
 
 .icon .slash {
@@ -288,6 +455,17 @@ button:disabled {
   display: none;
 }
 
+#pause.pulse {
+  animation: pulse 0.6s ease-out 2;
+}
+
+@keyframes pulse {
+  50% {
+    transform: scale(1.15);
+    box-shadow: 0 0 0 6px rgba(255, 179, 107, 0.35);
+  }
+}
+
 /* ---------------------------------------------------------------- panels */
 
 .panel {
@@ -295,7 +473,7 @@ button:disabled {
   gap: 0.5rem;
   padding: 0.7rem;
   border-radius: 1.4rem;
-  background: rgba(50, 16, 40, 0.82);
+  background: var(--surface-strong);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   max-width: 100%;
@@ -306,7 +484,8 @@ button:disabled {
   width: min(24rem, 100%);
 }
 
-#sheet .row {
+#sheet .row,
+#sheet .seed-row {
   display: flex;
   gap: 0.5rem;
 }
@@ -319,11 +498,12 @@ button:disabled {
 }
 
 #seed {
+  flex: 1;
   min-width: 0;
   font: 13px ui-monospace, Menlo, monospace;
   letter-spacing: 0.15em;
   color: var(--fg);
-  background: rgba(255, 233, 208, 0.08);
+  background: var(--tint);
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 0.55rem 0.9rem;
@@ -331,6 +511,47 @@ button:disabled {
   text-align: center;
   -webkit-user-select: text;
   user-select: text;
+}
+
+#clips-box .label {
+  margin: 0.3rem 0 0.2rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+#clips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 9.5rem;
+  overflow-y: auto;
+}
+
+#clips li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+}
+
+#clips .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#clips .size {
+  font-size: 0.8rem;
+  color: var(--dim);
+}
+
+#clips .remove {
+  padding: 0.25rem 0.7rem;
+  font-size: 0.8rem;
 }
 
 .voice {
@@ -342,13 +563,13 @@ button:disabled {
   padding: 0.55rem 0.1rem;
   min-width: 0;
   border-radius: 1rem;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   letter-spacing: 0.05em;
 }
 
 .voice.sel {
-  background: rgba(255, 233, 208, 0.22);
-  border-color: #fff3e2;
+  background: var(--tint-on);
+  border-color: var(--fg-strong);
 }
 
 /* ---------------------------------------------------------------- toast, debug */
@@ -360,17 +581,40 @@ button:disabled {
   transform: translateX(-50%);
   max-width: 90vw;
   padding: 0.5rem 1rem;
-  border-radius: 999px;
-  background: rgba(50, 16, 40, 0.85);
+  border: 1px solid transparent;
+  border-radius: 1.2rem;
+  background: var(--surface-strong);
   color: var(--fg);
   opacity: 0;
-  transition: opacity 0.4s;
+  transition: opacity 0.3s;
   pointer-events: none;
   text-align: center;
+  z-index: 25;
 }
 
 #toast.on {
   opacity: 1;
+}
+
+#toast.err {
+  background: var(--error-bg);
+  border-color: var(--error-line);
+  color: var(--fg-strong);
+  padding-right: 2rem;
+}
+
+#toast.err::after {
+  content: '×';
+  position: absolute;
+  right: 0.8rem;
+  top: 0.4rem;
+  font-size: 1.1rem;
+  opacity: 0.8;
+}
+
+#toast.on.err {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 #debug {
@@ -393,41 +637,72 @@ button:disabled {
 /* ---------------------------------------------------------------- help */
 
 #help {
-  position: fixed;
-  inset: 0;
-  z-index: 15;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  background: rgba(40, 12, 34, 0.6);
-}
-
-#help .card {
-  width: min(32rem, 100%);
-  max-height: 100%;
-  overflow-y: auto;
-  padding: 1.2rem 1.2rem 1rem;
-  border-radius: 1.2rem;
-  background: linear-gradient(170deg, #5a2a4c, #8a3a45);
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
   border: 1px solid var(--line);
+  border-radius: 1.2rem;
+  background: var(--card);
+  color: var(--fg);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   -webkit-user-select: text;
   user-select: text;
 }
 
-#help h2,
-#help h3 {
-  margin: 0 0 0.6rem;
+#help::backdrop {
+  background: var(--scrim);
+}
+
+#help .card {
+  padding: 1rem 1.2rem 1rem;
+}
+
+#help header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+#help h2 {
+  margin: 0;
   font-weight: 300;
   letter-spacing: 0.15em;
   text-transform: uppercase;
 }
 
-#help h3 {
-  margin-top: 1.2rem;
-  margin-bottom: 0.3rem;
+#help .start {
+  margin: 0.8rem 0 0.6rem;
+  padding-left: 1.3rem;
+}
+
+#help .start li {
+  margin: 0.35rem 0;
+}
+
+#help strong {
+  color: var(--fg-strong);
+}
+
+#help details {
+  border-top: 1px solid rgba(233, 169, 143, 0.35);
+  padding: 0.2rem 0;
+}
+
+#help summary {
+  padding: 0.55rem 0;
   font-size: 0.9rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
   color: var(--dim);
+  cursor: pointer;
+  border-radius: 0.4rem;
+}
+
+#help summary:hover {
+  color: var(--fg-strong);
 }
 
 #help .small {
@@ -436,20 +711,52 @@ button:disabled {
 }
 
 #help dl {
-  margin: 0;
+  margin: 0 0 0.6rem;
 }
 
 #help dt {
   margin-top: 0.7rem;
   font-weight: 600;
-  color: #fff3e2;
+  color: var(--fg-strong);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 #help dd {
   margin: 0.1rem 0 0;
 }
 
+#help svg.hi {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--c, var(--fg-strong));
+}
+
 #help .status {
   margin: 1rem 0 0.8rem;
   color: var(--dim);
+}
+
+/* ---------------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  #hint {
+    animation: none;
+    opacity: 0.85;
+  }
+  #begin,
+  #tip,
+  #toast {
+    transition: none;
+  }
+  #pause.pulse {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(255, 179, 107, 0.5);
+  }
+  #hold-ring.on {
+    animation: none;
+    opacity: 0.9;
+  }
 }

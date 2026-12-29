@@ -2,112 +2,154 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#4a2545" />
+    <meta name="referrer" content="no-referrer" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Drift" />
+    <meta name="description" content="A pocket dérive instrument. Chance deals the sounds, you disturb them." />
     <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
     <link rel="icon" href="%BASE_URL%icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="%BASE_URL%apple-touch-icon.png" />
     <title>Drift</title>
   </head>
   <body>
+    <!-- Icons used by the buttons and the help, defined once. -->
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-motion" viewBox="0 0 24 24">
+        <rect x="8" y="4" width="8" height="16" rx="2" transform="rotate(-18 12 12)" />
+        <path d="M3.5 9a9 9 0 0 0 0 6" />
+        <path d="M20.5 9a9 9 0 0 1 0 6" />
+      </symbol>
+      <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 14v-4M8 18V6M12 21V3M16 17V7M20 14v-4" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" /></symbol>
+      <symbol id="i-lost" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M15.5 8.5l-2 5-5 2 2-5z" /></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></g>
+      </symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4" /><path d="M6 12v7h12v-7" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
+      <symbol id="i-dots" viewBox="0 0 24 24">
+        <g fill="currentColor" stroke="none">
+          <circle cx="6" cy="7" r="1.7" /><circle cx="12" cy="5" r="1.7" /><circle cx="18" cy="8" r="1.7" />
+          <circle cx="8" cy="13" r="1.7" /><circle cx="15" cy="13" r="1.7" /><circle cx="5" cy="18" r="1.7" />
+          <circle cx="12" cy="19" r="1.7" /><circle cx="19" cy="17" r="1.7" />
+        </g>
+      </symbol>
+      <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 12C5 3 8 3 12 12S19 21 22 12" /></symbol>
+      <symbol id="i-rings" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="9" />
+      </symbol>
+    </svg>
+
     <canvas id="field"></canvas>
 
     <div id="begin">
       <h1>DRIFT</h1>
       <p>Tap to place sounds. Tilt, turn and shake if you like. Everything also works by touch.</p>
       <button id="begin-btn" type="button">Begin</button>
-      <p id="begin-note"></p>
+      <p class="small">Your phone may ask to use motion. It's optional.</p>
+      <p id="begin-note" role="alert"></p>
     </div>
 
     <div id="ui" hidden>
-      <div id="tip" aria-live="polite"></div>
+      <div id="tip"></div>
 
       <div id="sheet" class="panel" hidden>
-        <input
-          id="seed"
-          type="text"
-          inputmode="text"
-          autocapitalize="characters"
-          autocomplete="off"
-          autocorrect="off"
-          spellcheck="false"
-          maxlength="24"
-          aria-label="Seed"
-          title="The seed. Type another and press Enter to return to it."
-        />
+        <div class="seed-row">
+          <input
+            id="seed"
+            type="text"
+            inputmode="text"
+            enterkeyhint="go"
+            autocapitalize="characters"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+            maxlength="29"
+            aria-label="Seed"
+            title="The seed. Type another and press Enter to go to it."
+          />
+          <button id="share" class="icon sm" type="button" aria-label="Share this seed" title="Share or copy a link to this seed">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-share" /></svg>
+          </button>
+        </div>
         <div class="row">
-          <button id="clear" type="button" title="Silence everything and start over">Reset</button>
+          <button id="reset" type="button" title="Silence everything and start over">Reset</button>
           <button id="add" type="button" title="Add your own audio">Add audio</button>
-          <button id="help-btn" type="button" title="What each control does">Help</button>
+          <button id="help-btn" type="button" title="How to play">Help</button>
+        </div>
+        <div id="clips-box" hidden>
+          <p id="clips-label" class="label">Your audio</p>
+          <ul id="clips"></ul>
         </div>
       </div>
 
       <div id="voices" class="panel" hidden role="radiogroup" aria-label="Main sound">
-        <button class="voice" type="button" data-voice="bell" role="radio">
-          <svg viewBox="0 0 24 24"><path d="M7 17c1-2 1-4 1-6a4 4 0 0 1 8 0c0 2 0 4 1 6z" /><path d="M10 20h4" /></svg>
+        <button class="voice" type="button" data-voice="bell" role="radio" aria-checked="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17c1-2 1-4 1-6a4 4 0 0 1 8 0c0 2 0 4 1 6z" /><path d="M10 20h4" /></svg>
           <span>Bell</span>
         </button>
-        <button class="voice" type="button" data-voice="pad" role="radio">
-          <svg viewBox="0 0 24 24"><path d="M3 15c3-5 6-5 9 0s6 5 9 0" /><path d="M3 9c3-5 6-5 9 0s6 5 9 0" opacity="0.5" /></svg>
+        <button class="voice" type="button" data-voice="pad" role="radio" aria-checked="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 15c3-5 6-5 9 0s6 5 9 0" /><path d="M3 9c3-5 6-5 9 0s6 5 9 0" opacity="0.5" /></svg>
           <span>Pad</span>
         </button>
-        <button class="voice" type="button" data-voice="pluck" role="radio">
-          <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>
+        <button class="voice" type="button" data-voice="pluck" role="radio" aria-checked="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>
           <span>Pluck</span>
         </button>
-        <button class="voice" type="button" data-voice="wood" role="radio">
-          <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="4" rx="1.5" /><rect x="6" y="14" width="12" height="4" rx="1.5" /></svg>
+        <button class="voice" type="button" data-voice="wood" role="radio" aria-checked="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="6" width="16" height="4" rx="1.5" /><rect x="6" y="14" width="12" height="4" rx="1.5" /></svg>
           <span>Wood</span>
         </button>
-        <button class="voice" type="button" data-voice="breath" role="radio">
-          <svg viewBox="0 0 24 24"><path d="M3 7c4-3 6 3 10 0s5-2 8 0" /><path d="M3 13c4-3 6 3 10 0s5-2 8 0" /><path d="M3 19c4-3 6 3 10 0" /></svg>
+        <button class="voice" type="button" data-voice="breath" role="radio" aria-checked="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7c4-3 6 3 10 0s5-2 8 0" /><path d="M3 13c4-3 6 3 10 0s5-2 8 0" /><path d="M3 19c4-3 6 3 10 0" /></svg>
           <span>Breath</span>
         </button>
       </div>
 
       <div class="dock">
         <div class="dials">
-          <div id="dial-density" class="dial" role="slider" tabindex="0" aria-label="Density" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" style="--c: #ffd27a">
-            <svg class="ring" viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="28" pathLength="100" /><circle class="fill" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)" /></svg>
-            <svg class="glyph" viewBox="0 0 24 24">
+          <div id="dial-density" class="dial" role="slider" tabindex="0" aria-label="Density" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+            <svg class="ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="28" pathLength="100" /><circle class="fill" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)" /></svg>
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="6" cy="7" r="1.7" /><circle cx="12" cy="5" r="1.7" /><circle cx="18" cy="8" r="1.7" />
               <circle cx="8" cy="13" r="1.7" /><circle cx="15" cy="13" r="1.7" /><circle cx="5" cy="18" r="1.7" />
               <circle cx="12" cy="19" r="1.7" /><circle cx="19" cy="17" r="1.7" />
             </svg>
+            <span class="dial-label" aria-hidden="true">Density</span>
           </div>
-          <div id="dial-drift" class="dial" role="slider" tabindex="0" aria-label="Drift" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" style="--c: #7fe0d0">
-            <svg class="ring" viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="28" pathLength="100" /><circle class="fill" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)" /></svg>
-            <svg class="glyph" viewBox="0 0 24 24"><path class="wave" d="M2 12C5 3 8 3 12 12S19 21 22 12" /></svg>
+          <div id="dial-drift" class="dial" role="slider" tabindex="0" aria-label="Drift" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40">
+            <svg class="ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="28" pathLength="100" /><circle class="fill" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)" /></svg>
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path class="wave" d="M2 12C5 3 8 3 12 12S19 21 22 12" /></svg>
+            <span class="dial-label" aria-hidden="true">Drift</span>
           </div>
-          <div id="dial-haze" class="dial" role="slider" tabindex="0" aria-label="Haze" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" style="--c: #c3a6ff">
-            <svg class="ring" viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="28" pathLength="100" /><circle class="fill" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)" /></svg>
-            <svg class="glyph" viewBox="0 0 24 24"><circle class="h1" cx="12" cy="12" r="3" fill="currentColor" /><circle class="h2" cx="12" cy="12" r="6" /><circle class="h3" cx="12" cy="12" r="9" /></svg>
+          <div id="dial-haze" class="dial" role="slider" tabindex="0" aria-label="Haze" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40">
+            <svg class="ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="28" pathLength="100" /><circle class="fill" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)" /></svg>
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><circle class="h1" cx="12" cy="12" r="3" fill="currentColor" /><circle class="h2" cx="12" cy="12" r="6" /><circle class="h3" cx="12" cy="12" r="9" /></svg>
+            <span class="dial-label" aria-hidden="true">Haze</span>
           </div>
         </div>
 
         <div class="buttons">
           <button id="motion" class="icon on" type="button" aria-label="Motion" aria-pressed="true" title="Motion on or off">
-            <svg viewBox="0 0 24 24"><rect x="8" y="4" width="8" height="16" rx="2" transform="rotate(-18 12 12)" /><path d="M3.5 9a9 9 0 0 0 0 6" /><path d="M20.5 9a9 9 0 0 1 0 6" /><path class="slash" d="M4 4l16 16" /></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-motion" /><path class="slash" d="M4 4l16 16" /></svg>
           </button>
-          <button id="sound" class="icon" type="button" aria-label="Main sound" title="Choose the main sound">
-            <svg viewBox="0 0 24 24"><path d="M4 14v-4M8 18V6M12 21V3M16 17V7M20 14v-4" /></svg>
+          <button id="sound" class="icon" type="button" aria-label="Main sound" aria-expanded="false" aria-controls="voices" title="Choose the main sound">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sound" /></svg>
           </button>
-          <button id="pause" class="icon" type="button" aria-label="Pause" title="Pause or play">
-            <svg class="g-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" /></svg>
-            <svg class="g-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" /></svg>
+          <button id="pause" class="icon" type="button" aria-label="Pause" title="Pause or play (Space)">
+            <svg class="g-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-pause" /></svg>
+            <svg class="g-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-play" /></svg>
           </button>
-          <button id="lost" class="icon" type="button" aria-label="Get lost" title="New seed, new layers">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M15.5 8.5l-2 5-5 2 2-5z" /></svg>
+          <button id="lost" class="icon" type="button" aria-label="Get lost" title="Get lost: new seed, new layers">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-lost" /></svg>
           </button>
-          <button id="more" class="icon" type="button" aria-label="More" title="Seed, reset, add audio, help">
-            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor" /><circle cx="12" cy="12" r="1.7" fill="currentColor" /><circle cx="19" cy="12" r="1.7" fill="currentColor" /></svg>
+          <button id="more" class="icon" type="button" aria-label="More" aria-expanded="false" aria-controls="sheet" title="Seed, share, reset, add audio, help">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-more" /></svg>
           </button>
         </div>
       </div>
@@ -117,64 +159,119 @@
     <div id="toast" role="status" aria-live="polite"></div>
     <div id="hint" hidden>Tap anywhere</div>
     <div id="paused" hidden>Paused</div>
+    <div id="hold-ring" aria-hidden="true"></div>
+    <div id="drop" hidden><span>Drop audio to add it</span></div>
     <pre id="debug" hidden></pre>
 
-    <section id="help" hidden role="dialog" aria-label="What each control does">
+    <dialog id="help" aria-labelledby="help-title">
       <div class="card">
-        <h2>What does what</h2>
-        <dl>
-          <dt>Tap</dt>
-          <dd>Plays a note and starts a loop that repeats, shifts and fades. Left to right is stereo position and brightness. Top to bottom is pitch: high notes are short, low notes ring longer. A longer press gives a softer, longer note. Each tap also gets its own random chord, strum or vibrato.</dd>
-          <dt>Press and hold</dt>
-          <dd>Sets your current position as straight ahead for tilt and turn. Hold still for about a second.</dd>
-        </dl>
-        <h3>The three dials</h3>
-        <p class="small">Drag a dial up or down. The ring shows how full it is, and the picture inside changes with it.</p>
-        <dl>
-          <dt>Dots: Density</dt>
-          <dd>How busy it is. More density means the background plays more often and your loops repeat faster. Moving it plays a quick flurry so you can hear it.</dd>
-          <dt>Wave: Drift</dt>
-          <dd>How random it is. At zero, loops repeat the same note. Higher, repeats wander up and down the scale and the background scatters.</dd>
-          <dt>Rings: Haze</dt>
-          <dd>Muffles the sound and adds reverb. Moving it plays a held note.</dd>
-        </dl>
-        <h3>The buttons</h3>
-        <dl>
-          <dt>Tilting phone: Motion</dt>
-          <dd>Switches movement on or off. Off, the sensors are ignored and only touch drives things. The first time on iPhone, it asks for permission.</dd>
-          <dt>Bars: Main sound</dt>
-          <dd>Choose one of five voices: Bell (bright, ringing), Pad (slow and warm), Pluck (a quick string), Wood (short and round) or Breath (airy). The choice is remembered.</dd>
-          <dt>Pause / Play</dt>
-          <dd>Freezes the sound and the picture. Press Play to carry on exactly where you were.</dd>
-          <dt>Compass: Get lost</dt>
-          <dd>New seed, new layers and new settings. It plays one soft note per layer.</dd>
-          <dt>Three dots: More</dt>
-          <dd>Opens the seed, Reset, Add audio and this help. The seed is the code for the current layers and settings. Type one in and press Enter to come back to it. Tapped loops are not part of a seed.</dd>
-          <dt>Reset</dt>
-          <dd>Stops every sound at once, clears all loops and centres the motion. Nothing plays again until you tap.</dd>
-          <dt>Add audio</dt>
-          <dd>Pick or drop your own sound files. They stay on this device. Press Get lost to hear them in the mix.</dd>
-        </dl>
-        <h3>With motion on</h3>
-        <p class="small">Movement shapes the sound directly. Without motion, the touch alternative is shown.</p>
-        <dl>
-          <dt>Turn around</dt>
-          <dd>Each layer sits in its own direction, so turning brings different layers forward. It also changes the key: every 45 degrees moves all notes one step along the scale. Touch: two fingers sideways.</dd>
-          <dt>Tilt left or right</dt>
-          <dd>Crossfades and pans the layers, and bends the pitch. Touch: one finger dragged sideways.</dd>
-          <dt>Tilt forward or back</dt>
-          <dd>Changes Haze by a lot. Touch: two fingers up or down.</dd>
-          <dt>Move quickly</dt>
-          <dd>The faster you move, the busier it gets.</dd>
-          <dt>Shake</dt>
-          <dd>Clears loops and starts a new drift. Touch: use Reset, which also silences everything.</dd>
-          <dt>Stay still for a minute</dt>
-          <dd>It slowly thins out and plays by itself. Any touch or movement brings it back.</dd>
-        </dl>
+        <header>
+          <h2 id="help-title">How to play</h2>
+          <button class="icon sm" type="button" data-close-help aria-label="Close help" autofocus>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-close" /></svg>
+          </button>
+        </header>
+
+        <ol class="start">
+          <li><strong>Tap</strong> anywhere to play a note. It keeps repeating and slowly drifts.</li>
+          <li><strong>Drag a dial</strong> up or down to change how busy, how random or how hazy it sounds.</li>
+          <li><strong>Tilt or turn the phone</strong>, or drag with one or two fingers, to move the sound around.</li>
+        </ol>
+
+        <details>
+          <summary>Tap and hold</summary>
+          <dl>
+            <dt>Tap</dt>
+            <dd>Plays a note and starts a loop that repeats, shifts and fades. Left to right is stereo position and brightness. Top to bottom is pitch: high notes are short, low notes ring longer. Each tap also gets its own random chord, strum or vibrato.</dd>
+            <dt>Longer press</dt>
+            <dd>The longer you press before lifting, the softer and longer the note.</dd>
+            <dt>Press and hold</dt>
+            <dd>Keep your finger still. A ring closes in, and when it's done, tilt and turn are recentred on how you're holding the phone now. Drag offsets are cleared too.</dd>
+          </dl>
+        </details>
+
+        <details>
+          <summary>The three dials</summary>
+          <p class="small">Drag a dial up or down, scroll on it, or use the arrow keys. The ring shows how full it is, and the picture inside changes with it.</p>
+          <dl>
+            <dt><svg class="hi c-density" aria-hidden="true"><use href="#i-dots" /></svg> Density</dt>
+            <dd>How busy it is. More density means the background plays more often and your loops repeat faster. Moving it plays a quick flurry so you can hear it.</dd>
+            <dt><svg class="hi c-drift" aria-hidden="true"><use href="#i-wave" /></svg> Drift</dt>
+            <dd>How random it is. At zero, loops repeat the same note. Higher, repeats wander up and down the scale and the background scatters.</dd>
+            <dt><svg class="hi c-haze" aria-hidden="true"><use href="#i-rings" /></svg> Haze</dt>
+            <dd>Muffles the sound and adds reverb. Moving it plays a held note.</dd>
+          </dl>
+        </details>
+
+        <details>
+          <summary>The buttons</summary>
+          <dl>
+            <dt><svg class="hi" aria-hidden="true"><use href="#i-motion" /></svg> Motion</dt>
+            <dd>Switches movement on or off. When it's off, the sensors are ignored and only touch drives things. The first time on iPhone, it asks for permission.</dd>
+            <dt><svg class="hi" aria-hidden="true"><use href="#i-sound" /></svg> Main sound</dt>
+            <dd>Choose one of five: Bell (bright, ringing), Pad (slow and warm), Pluck (a quick string), Wood (short and round) or Breath (airy). Your choice is remembered.</dd>
+            <dt><svg class="hi" aria-hidden="true"><use href="#i-pause" /></svg> Pause and Play</dt>
+            <dd>Freezes the sound and the picture. Press Play to carry on exactly where you were.</dd>
+            <dt><svg class="hi" aria-hidden="true"><use href="#i-lost" /></svg> Get lost</dt>
+            <dd>New seed, new layers and new settings. It plays one soft note per layer.</dd>
+            <dt><svg class="hi" aria-hidden="true"><use href="#i-more" /></svg> More</dt>
+            <dd>Opens the seed, Share, Reset, Add audio and this help.</dd>
+          </dl>
+        </details>
+
+        <details>
+          <summary>Seeds, Reset and your own audio</summary>
+          <dl>
+            <dt>Seed</dt>
+            <dd>The code for the current layers and dial settings. Type one in and press Enter to go to it. Your tapped loops and the main sound are not part of a seed.</dd>
+            <dt><svg class="hi" aria-hidden="true"><use href="#i-share" /></svg> Share</dt>
+            <dd>Shares a link that opens this seed, or copies it if your browser can't share.</dd>
+            <dt>Reset</dt>
+            <dd>Stops every sound at once, clears all loops and recentres motion. Nothing plays again until you tap. The seed and dials stay.</dd>
+            <dt>Add audio</dt>
+            <dd>Pick or drop sound files of up to 12 MB. The first minute of each is kept, on this device only, and a new clip goes straight into the mix. Your clips are listed under More, where you can remove them.</dd>
+          </dl>
+        </details>
+
+        <details>
+          <summary>Moving the phone</summary>
+          <p class="small">With Motion on, movement shapes the sound directly. Each entry also gives the touch alternative.</p>
+          <dl>
+            <dt>Turn around</dt>
+            <dd>Each layer sits in its own direction, so turning brings different layers forward. It also changes the key: every 45 degrees moves all notes one step along the scale. Touch: two fingers sideways.</dd>
+            <dt>Tilt left or right</dt>
+            <dd>Crossfades and pans the layers, and bends the pitch. Touch: one finger dragged sideways.</dd>
+            <dt>Tilt forward or back</dt>
+            <dd>Changes Haze by a lot. Touch: two fingers up or down.</dd>
+            <dt>Move quickly</dt>
+            <dd>The faster you move, the busier it gets.</dd>
+            <dt>Shake</dt>
+            <dd>Clears loops and starts a new drift. Touch: use Reset, which also silences everything.</dd>
+            <dt>Stay still for a minute</dt>
+            <dd>It slowly thins out and plays by itself. Any touch or movement brings it back.</dd>
+          </dl>
+        </details>
+
+        <details>
+          <summary>Keyboard</summary>
+          <dl>
+            <dt>1 to 9</dt>
+            <dd>Play notes, from low (1) to high (9).</dd>
+            <dt>Space</dt>
+            <dd>Pause and play.</dd>
+            <dt>H</dt>
+            <dd>Opens this help.</dd>
+            <dt>Escape</dt>
+            <dd>Closes help and panels.</dd>
+            <dt>Arrow keys</dt>
+            <dd>On a dial, change it. Hold Shift for bigger steps. Home and End go to the ends.</dd>
+          </dl>
+        </details>
+
         <p id="help-motion" class="status"></p>
-        <button id="help-close" type="button">Close</button>
+        <button type="button" data-close-help>Close</button>
       </div>
-    </section>
+    </dialog>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

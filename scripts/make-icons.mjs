@@ -1,4 +1,6 @@
 // Writes simple PNG icons (dark square, three soft rings) into public/.
+// The outer ring sits at 68% of the half-width, inside the 80% safe zone for
+// maskable icons, so icon-512.png doubles as the maskable icon in the manifest.
 // Pure Node, no dependencies. Run automatically by `npm run dev` and `npm run build`.
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';

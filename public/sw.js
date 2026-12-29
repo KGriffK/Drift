@@ -8,9 +8,10 @@
  *  - HTML, JSON and the web manifest: network first, cache as fallback.
  *  - Everything else (hashed JS/CSS, icons, audio): cache first, fill from network.
  *
- * Bump VERSION to drop old caches.
+ * VERSION is stamped with a hash of the build output by vite.config.ts, so
+ * each deploy gets a fresh cache and the old one is deleted on activate.
  */
-const VERSION = 'drift-v1';
+const VERSION = 'drift-__BUILD__';
 const SCOPE = self.registration.scope; // always ends with "/"
 
 const SHELL = ['', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'samples/manifest.json'];

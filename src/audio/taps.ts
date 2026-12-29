@@ -34,9 +34,15 @@ export const CHORDS: ReadonlyArray<readonly number[]> = [
   [2, 5],
 ];
 
+/**
+ * A press this long is the softest, longest tap. It is also the hold threshold
+ * (main.ts), so softness rises over the whole time a press still counts as a tap.
+ */
+export const FULL_PRESS_MS = 700;
+
 /** x and y are 0..1 with y = 0 at the top. pressMs is how long the finger stayed down. */
 export function tapShape(x: number, y: number, pressMs: number, rng: Rng): TapShape {
-  const soft = clamp(pressMs / 600, 0, 1);
+  const soft = clamp(pressMs / FULL_PRESS_MS, 0, 1);
   const bright = clamp(0.1 + 0.8 * clamp(x, 0, 1) + rng.range(-0.15, 0.15), 0, 1);
   const length = clamp(
     (0.5 + 1.8 * clamp(y, 0, 1)) * (1 + 0.8 * soft) * rng.range(0.8, 1.25),

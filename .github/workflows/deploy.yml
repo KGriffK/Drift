@@ -5,10 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Nothing gets write access by default. Only the deploy job, which runs no
+# project code, can publish to Pages.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -17,16 +17,19 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
+          cache: npm
 
       - name: Install
-        run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+        run: npm ci
 
       - name: Test
         run: npm test
@@ -46,11 +49,13 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Check the build used the right base path
+      - name: Check the build
         run: |
           grep -q "src=\"${BASE_PATH}assets/" dist/index.html
           grep -q "href=\"${BASE_PATH}manifest.webmanifest\"" dist/index.html
+          grep -q 'http-equiv="Content-Security-Policy"' dist/index.html
           test -f dist/sw.js
+          if grep -q "__BUILD__" dist/sw.js; then echo "dist/sw.js was not stamped"; exit 1; fi
           test -f dist/samples/manifest.json
 
       - uses: actions/configure-pages@v5
@@ -62,6 +67,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
